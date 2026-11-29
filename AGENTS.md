@@ -29,6 +29,10 @@ self-update. `make install` quits and replaces only the dev copy.
   overlay that draws both.
 - `Sources/T3Notch/SelectTrigger.swift`: reports while ⌃⌥ is held in any app.
 - `Sources/T3Notch/SelectMode.swift`: select mode's event tap, screen capture and comment field.
+- `Sources/T3Notch/UserInputAnswers.swift`: the answers to a question, built as T3's own client builds them.
+  The card (`OverlayView.requestCard`) shows one question at a time; its keys are `handleCardKey` in
+  `NotchPanel.swift`. Unsent answers are kept per request in `answers.json` (`AnswerShelf` in
+  `Drafts.swift`) and dropped when the request is answered or gone.
 - `Sources/T3Notch/BuildInfo.swift`: the T3 version and commit the client was last fixed against.
 
 ## The T3 protocol in use
@@ -126,6 +130,16 @@ and one T3 composer `element` record (`PickContext.elementRecord`).
 To test it, run `T3Notch --select --select-dry`. `--select` shows select mode 1.5 s after launch, as if the keys
 were held. `--select-dry` makes ⏎ put the selection and the comment in the island and send nothing. A test copy
 started with `open` has its own permissions; one started from a shell uses the shell's.
+
+## Checking the question card
+
+`T3Notch --question [kind]` (from `.build/release/`) opens the island on a fake chat that waits on a
+question. It never connects to T3 and sends nothing: the answers or the decision are printed to stdout and the
+card goes. Kinds: `text` (text only), `single` (options, one choice), `multi` (a multi-select that is not
+required), `three` (three questions of mixed kinds, the default), `long` (a long title and many options) and
+`approval`. `--question-fail` makes every send of answers fail, for the "Not sent" state. Unsent answers go to
+`$TMPDIR/t3notch-question-check/answers.json`, so a relaunch with the same kind shows them again; delete the
+folder to start clean. Quit the copy after each check.
 
 ## Recording the demo
 

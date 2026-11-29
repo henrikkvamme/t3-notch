@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsController!
     private var statusDot: StatusDotController!
     private var demo: DemoController?
+    private var questionCheck: QuestionCheck?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = PanelController(store: store)
@@ -97,7 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--select") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.panel.selectHold(true) }
         }
-        if Store.demo {
+        if let kind = QuestionCheck.kind {
+            questionCheck = QuestionCheck(panel: panel, store: store, kind: kind)
+            questionCheck?.run()
+        } else if Store.demo {
             demo = DemoController(panel: panel, store: store)
             demo?.run()
         }
@@ -206,6 +210,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-dots"), CommandLine.ar
 }
 
 if CommandLine.arguments.contains("--demo") { Store.demo = true }
+// `--question [kind]` shows a fake question card and sends nothing (see QuestionCheck.swift).
+QuestionCheck.parseArguments()
 
 // AppKit's password AutoFill check walks the key views when a text field takes focus. With
 // several SwiftUI text fields in the island (composer, chat search, question answers) that

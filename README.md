@@ -34,6 +34,12 @@ The keys being pressed show in the bottom-right corner. [Watch the full-quality 
   request. ⏎ accepts, ⌘⏎ accepts for the session, ⌘⌫ declines. ⎋ only closes the island, and ⏎ accepts
   only when the message field is empty and the request has been in view for a moment. A request in another
   chat opens that chat when the island is closed and holds no draft; else the dot shows it.
+- **Answer questions.** A question card shows one question at a time, with its place (2/3) and a way back,
+  as T3 does. The keys alone do it: ↓ and ↑ (or ⌃J ⌃N and ⌃K ⌃P) move between the options, Space picks
+  one, Tab goes to the answer field and on to the next question, ⇧Tab goes back. A letter goes into the
+  answer field. ⏎ goes to the next question once this one has an answer, and sends on the last one. Picking
+  the answer to a single choice goes on by itself. A long question scrolls inside the card. Answers you have
+  not sent stay, also after a restart.
 - **Nothing is lost.** Each chat keeps its own draft and selections, also after a restart. A click outside the
   island or a switch to another app closes it and keeps the draft; the pin in the header keeps it open. A
   paperclip beside the dot shows that selections wait in the island. A message that could not be sent comes
@@ -139,8 +145,11 @@ Releases are built by CI; see [RELEASING.md](RELEASING.md).
 | Key | Action |
 | --- | --- |
 | ⌥Space | Show or hide the island (rebind in settings) |
-| ⏎ | Send, steering the running turn (or queue after it, if set so in settings). Accepts a pending approval when the input is empty |
-| ⌘⏎ | Send the other way: queue after the running turn (or steer). Accepts an approval for the session when one is showing |
+| ⏎ | Send, steering the running turn (or queue after it, if set so in settings). Accepts a pending approval when the input is empty. On a question: the next question, or send the answers on the last |
+| ⌘⏎ | Send the other way: queue after the running turn (or steer). Accepts an approval for the session when one is showing, or sends a question's answers |
+| ↓ ↑, ⌃J ⌃K | On a question: move between its options |
+| Space | On a question: pick the highlighted option |
+| Tab, ⇧Tab | On a question: the answer field, the next question, back |
 | ⎋ | Back one step, then close. It never declines |
 | ⌘⌫ | Decline a pending approval |
 | ⌘W | Close the island |

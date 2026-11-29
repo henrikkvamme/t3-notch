@@ -276,6 +276,8 @@ final class Store {
     nonisolated(unsafe) static var demo = false
     var onDemoSend: ((String, Bool, Int) -> Void)?
     var onDemoRespond: ((String) -> Void)?
+    /// Takes the answers in place of T3; false makes them fail to send.
+    var onDemoAnswer: (([String: JSON]) -> Bool)?
 
     func demoConnect() { connection = .connected; environmentId = "demo" }
     func demoApply(_ item: JSON) { applyShell(item, environmentId: "demo") }
@@ -1409,7 +1411,9 @@ final class Store {
 
     /// Sends the answers to the question the card showed. False when they did not go out.
     func answer(_ answers: [String: JSON], request: String) async -> Bool {
-        guard let req = pendingRequest, req.id == request, let threadId = target?.threadId else { return false }
+        guard let req = pendingRequest, req.id == request else { return false }
+        if Store.demo { return onDemoAnswer?(answers) ?? false }
+        guard let threadId = target?.threadId else { return false }
         return await dispatch(["type": "runtime-request.respond", "commandId": .string(UUID().uuidString.lowercased()),
                                "threadId": .string(threadId), "requestId": .string(req.id), "answers": .object(answers)])
     }

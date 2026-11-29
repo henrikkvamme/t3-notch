@@ -93,6 +93,76 @@ final class DraftShelf {
     }
 }
 
+/// Unsent answers to the agents' questions, one entry for each request, so a relaunch, an
+/// update or a crash loses none of them. An entry goes when its request is answered or gone.
+@MainActor
+final class AnswerShelf {
+    struct Entry: Codable {
+        /// The chat that asked, as a `Store.key`.
+        var thread: String
+        /// The question the card showed.
+        var step: Int
+        /// Answers by question id.
+        var drafts: [String: AnswerDraft]
+        var savedAt = Date()
+    }
+
+    private let file: URL?
+    private var saveTask: Task<Void, Never>?
+
+    /// An entry whose chat never comes back is kept this long.
+    private static let life: TimeInterval = 7 * 24 * 3600
+
+    /// `file` nil keeps nothing on disk.
+    init(file: URL?) { self.file = file }
+
+    /// The real shelf, beside the message drafts. The demo keeps nothing, and the question
+    /// check keeps a scratch file of its own.
+    static func standard() -> AnswerShelf {
+        if QuestionCheck.kind != nil { return AnswerShelf(file: QuestionCheck.answersFile) }
+        guard !Store.demo else { return AnswerShelf(file: nil) }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return AnswerShelf(file: base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.t3notch.app",
+                                                             isDirectory: true).appendingPathComponent("answers.json"))
+    }
+
+    /// The saved entries by request id, without old ones.
+    func load() -> [String: Entry] {
+        guard let file, let data = try? Data(contentsOf: file),
+              let all = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
+        let old = Date().addingTimeInterval(-Self.life)
+        return all.filter { $0.value.savedAt > old && !$0.value.drafts.isEmpty }
+    }
+
+    /// Writes the entries a moment from now.
+    func save(_ all: [String: Entry]) {
+        guard file != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self.write(all)
+        }
+    }
+
+    /// The same, at once: the app is about to quit.
+    func saveNow(_ all: [String: Entry]) {
+        saveTask?.cancel()
+        write(all)
+    }
+
+    private func write(_ all: [String: Entry]) {
+        guard let file else { return }
+        let manager = FileManager.default
+        guard !all.isEmpty else { try? manager.removeItem(at: file); return }
+        guard let data = try? JSONEncoder().encode(all) else { return }
+        try? manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+        // Only you read it.
+        try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+}
+
 extension Clip: Codable {
     private enum CodingKeys: String, CodingKey { case id, png, context, comment, offset }
 

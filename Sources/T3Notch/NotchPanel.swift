@@ -189,8 +189,11 @@ final class PanelController {
             guard let self, self.panel.isKeyWindow else { return event }
             return MainActor.assumeIsolated { self.handleKey(event) } ? nil : event
         }
-        ui.onSubmitAnswers = { [weak self] in self?.submitAnswers() }
+        ui.onAdvanceQuestion = { [weak self] in self?.advanceQuestion() }
+        ui.onPreviousQuestion = { [weak self] in self?.previousQuestion() }
+        ui.onPickOption = { [weak self] i in self?.pickOption(i) }
         startDrafts()
+        startAnswers()
         watchRequest()
         watchLeaving()
     }
@@ -355,12 +358,15 @@ final class PanelController {
         guard id != requestSeen?.id else { return }
         requestSeen = id.map { ($0, Date()) }
         ui.answersFailed = false
-        // A question's own field takes the keys when its card comes, and the message field when it goes.
-        // Not while you write a message: your text keeps the keys.
+        ui.cardFocus = .none
+        autoAdvance?.cancel()
+        if let id, let thread = store.targetThreadId { answerThreads[id] = thread }
+        // A question takes the keys when its card comes, and the message field takes them when it
+        // goes. Not while you write a message: your text keeps the keys.
         if ui.mode == .expanded, panel.isKeyWindow, ui.draft.isEmpty, ui.clips.isEmpty, !ui.pickerOpen {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard let self, self.ui.draft.isEmpty, !self.ui.pickerOpen else { return }
-                self.focusTextFieldNow()
+                guard let self, self.store.pendingRequest?.id == id, self.ui.draft.isEmpty, !self.ui.pickerOpen else { return }
+                if self.card != nil { self.enterCard() } else { self.focusTextFieldNow() }
             }
         }
         // Handled somewhere else: its peek has nothing more to ask.
@@ -370,46 +376,309 @@ final class PanelController {
         }
     }
 
-    /// ⌘⏎ and the button: sends the answers to the question the card shows. They stay in the
-    /// card until T3 has them.
+    /// ⌘⏎, ⏎ and the button on the last question: sends the answers to the question the card
+    /// shows. They stay in the card until T3 has them.
     private func submitAnswers() {
-        guard let req = store.pendingRequest, req.kind == "user_input",
-              let questions = req.item?["questions"].array else { return }
-        let prefix = req.id + "\u{1F}"
-        let parsed = questions.map(UserInputQuestion.init)
-        guard !ui.answersSending,
-              let answers = UserInputQuestion.answers(parsed, drafts: { self.ui.answerDrafts[prefix + $0] ?? AnswerDraft() })
+        guard let card, !ui.answersSending,
+              let answers = UserInputQuestion.answers(card.questions, drafts: { self.answerDraft(card.req.id, $0) })
         else { return }
+        let request = card.req.id
         ui.answersSending = true
         ui.answersFailed = false
         Task {
-            let sent = await store.answer(answers, request: req.id)
+            let sent = await store.answer(answers, request: request)
             ui.answersSending = false
             guard sent else {
                 withAnimation(Motion.snappy) { ui.answersFailed = true }
                 return
             }
-            ui.answerDrafts = ui.answerDrafts.filter { !$0.key.hasPrefix(prefix) }
+            dropAnswers(request)
             // The card goes: the keys go back to the message field.
+            ui.cardFocus = .none
             focusTextField()
         }
     }
 
-    /// ⏎ on a question. It sends when every question has an answer and you gave at least one
-    /// of them here, so a key meant for something else sends nothing. In an answer field with
-    /// questions still open, it moves to the next field. True when the key is used.
-    private func enterOnQuestion(_ req: Store.PendingRequest) -> Bool {
-        guard let questions = req.item?["questions"].array,
-              requestSeen.map({ $0.id == req.id && Date().timeIntervalSince($0.at) > 0.3 }) == true else { return false }
-        let prefix = req.id + "\u{1F}"
-        let parsed = questions.map(UserInputQuestion.init)
-        let touched = ui.answerDrafts.contains { $0.key.hasPrefix(prefix) && $0.value != AnswerDraft() }
-        let complete = UserInputQuestion.answers(parsed, drafts: { self.ui.answerDrafts[prefix + $0] ?? AnswerDraft() }) != nil
-        if complete, touched { submitAnswers(); return true }
-        guard (panel.firstResponder as? NSTextView)?.isFieldEditor == true else { return false }
-        panel.selectNextKeyView(nil)
-        updateCursor()
+    // MARK: - The question card
+
+    /// The question the card shows: one at a time, as in T3
+    /// (`apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx`).
+    private struct Card {
+        let req: Store.PendingRequest
+        let questions: [UserInputQuestion]
+        let step: Int
+        var question: UserInputQuestion { questions[step] }
+        var last: Bool { step == questions.count - 1 }
+    }
+
+    private var card: Card? {
+        guard let req = store.pendingRequest, req.kind == "user_input",
+              let items = req.item?["questions"].array, !items.isEmpty else { return nil }
+        let questions = items.map(UserInputQuestion.init)
+        return Card(req: req, questions: questions, step: min(max(ui.questionStep[req.id] ?? 0, 0), questions.count - 1))
+    }
+
+    /// The card may take the keys: no message, selection, list, comment or tour is in the way.
+    private var cardMayTakeKeys: Bool {
+        ui.draft.isEmpty && ui.clips.isEmpty && !ui.pickerOpen && ui.editingClip == nil && ui.onboarding == nil
+    }
+
+    /// The card has been in view long enough that a key on it was meant for it.
+    private var cardSeen: Bool {
+        requestSeen.map { $0.id == store.pendingRequest?.id && Date().timeIntervalSince($0.at) > 0.3 } == true
+    }
+
+    private func answerDraft(_ request: String, _ question: String) -> AnswerDraft {
+        ui.answerDrafts[request + "\u{1F}" + question] ?? AnswerDraft()
+    }
+
+    /// The places the keys can be in a question, in Tab order: its options, then its field.
+    private func stops(_ q: UserInputQuestion) -> [OverlayUIState.CardFocus] {
+        (q.options.isEmpty ? [] : [.option(0)]) + (q.allowCustomAnswer ? [.field] : [])
+    }
+
+    private func stopIndex(_ stops: [OverlayUIState.CardFocus]) -> Int? {
+        switch ui.cardFocus {
+        case .option: return stops.firstIndex { if case .option = $0 { true } else { false } }
+        case .field: return stops.firstIndex(of: .field)
+        case .none: return nil
+        }
+    }
+
+    /// Puts the keys on a place in the card. On the options, the highlight starts on the
+    /// picked one, else on the first.
+    private func focus(_ stop: OverlayUIState.CardFocus, in card: Card) {
+        switch stop {
+        case .option:
+            let q = card.question
+            let d = answerDraft(card.req.id, q.id)
+            ui.cardFocus = .option(q.options.firstIndex { q.isPicked(q.value(of: $0), in: d) } ?? 0)
+            // No caret anywhere: Space picks, it does not type.
+            panel.makeFirstResponder(nil)
+        case .field, .none:
+            ui.cardFocus = stop
+            focusTextField()
+        }
+    }
+
+    /// The keys go to the card: its first place, or its last.
+    private func enterCard(atEnd: Bool = false) {
+        guard let card else { return }
+        let stops = stops(card.question)
+        guard let stop = atEnd ? stops.last : stops.first else { return }
+        focus(stop, in: card)
+    }
+
+    private func goToStep(_ step: Int, of card: Card, atEnd: Bool = false) {
+        autoAdvance?.cancel()
+        withAnimation(Motion.content) { ui.questionStep[card.req.id] = step }
+        if cardMayTakeKeys { enterCard(atEnd: atEnd) }
+    }
+
+    /// Next, or Send on the last question. As in T3, Next needs this question answered and Send
+    /// needs every one. True when it went on.
+    @discardableResult
+    private func advanceQuestion() -> Bool {
+        guard let card, !ui.answersSending else { return false }
+        if card.last {
+            guard UserInputQuestion.answers(card.questions, drafts: { self.answerDraft(card.req.id, $0) }) != nil
+            else { return false }
+            submitAnswers()
+            return true
+        }
+        guard card.question.isAnswered(answerDraft(card.req.id, card.question.id)) else { return false }
+        goToStep(card.step + 1, of: card)
         return true
+    }
+
+    private func previousQuestion() {
+        guard let card, card.step > 0 else { return }
+        goToStep(card.step - 1, of: card)
+    }
+
+    /// Goes on after a single choice is picked, as T3 does.
+    private var autoAdvance: Task<Void, Never>?
+
+    /// A click, Space or ⏎ on an option: picks it, or toggles it in a multi-select.
+    private func pickOption(_ i: Int) {
+        guard let card, card.question.options.indices.contains(i), !ui.answersSending else { return }
+        let q = card.question
+        let request = card.req.id
+        let value = q.value(of: q.options[i])
+        withAnimation(Motion.snappy) { ui.answerDrafts[request + "\u{1F}" + q.id] = q.toggling(value, on: answerDraft(request, q.id)) }
+        if cardMayTakeKeys {
+            ui.cardFocus = .option(i)
+            panel.makeFirstResponder(nil)
+        }
+        // A single choice goes on to the next question a moment after the pick. The last one
+        // waits for ⏎ or Send: a pick never sends.
+        guard !q.multiSelect, !card.last else { return }
+        autoAdvance?.cancel()
+        let step = card.step
+        autoAdvance = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let self, let now = self.card, now.req.id == request, now.step == step else { return }
+            self.advanceQuestion()
+        }
+    }
+
+    /// Tab goes to the question's next place, and from its last place to the next question
+    /// once this one has an answer. ⇧Tab goes back, to the question before from the first place.
+    private func tab(back: Bool, in card: Card) {
+        let stops = stops(card.question)
+        let at = stopIndex(stops)
+        if back {
+            if let at, at > 0 { focus(stops[at - 1], in: card) }
+            else if at != nil, card.step > 0 { goToStep(card.step - 1, of: card, atEnd: true) }
+            else if let stop = stops.last { focus(stop, in: card) }
+        } else if let at {
+            if at + 1 < stops.count { focus(stops[at + 1], in: card) }
+            else if !card.last, card.question.isAnswered(answerDraft(card.req.id, card.question.id)) {
+                goToStep(card.step + 1, of: card)
+            } else if let stop = stops.first, stops.count > 1 { focus(stop, in: card) }
+        } else if let stop = stops.first {
+            focus(stop, in: card)
+        }
+    }
+
+    /// The question card's keys, as in the chat list: ↓ ⌃J ⌃N down, ↑ ⌃K ⌃P up, Space picks,
+    /// Tab moves, Esc leaves the card. In the answer field, keys type. Nil when the key is not
+    /// the card's.
+    private func handleCardKey(_ event: NSEvent) -> Bool? {
+        guard ui.mode == .expanded, cardMayTakeKeys, let card else { return nil }
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let q = card.question
+        let editor = panel.firstResponder as? NSTextView
+        // Only the answer field has a field editor here (the list and the comments are closed).
+        let inField = editor?.isFieldEditor == true
+        if inField, ui.cardFocus != .field { ui.cardFocus = .field } // a click put the caret there
+        let move = Self.vimStep(event) ?? (mods.isEmpty ? [125: 1, 126: -1][event.keyCode] : nil)
+        switch event.keyCode {
+        case 48 where mods.isEmpty || mods == .shift: // Tab, ⇧Tab
+            tab(back: mods == .shift, in: card); return true
+        case 53 where mods.isEmpty && ui.cardFocus != .none: // Esc leaves the card; it never answers
+            focus(.none, in: card); return true
+        case 36 where mods.isEmpty: // ⏎ goes on, or sends on the last question
+            // Not a held key, and not before the card was in view.
+            guard !event.isARepeat, cardSeen else { return true }
+            if advanceQuestion() { return true }
+            if case .option(let i) = ui.cardFocus { pickOption(i) } // else ⏎ picks the option
+            return true
+        default:
+            break
+        }
+        switch ui.cardFocus {
+        case .option(let i):
+            if let move {
+                if i + move >= q.options.count {
+                    if q.allowCustomAnswer { focus(.field, in: card) } // past the last option: the field
+                } else {
+                    ui.cardFocus = .option(max(i + move, 0))
+                }
+                return true
+            }
+            if event.keyCode == 49 && mods.isEmpty { // Space
+                if cardSeen { pickOption(i) }
+                return true
+            }
+            // A letter goes to the answer field, or to the message field when the question takes no text.
+            if mods.subtracting(.shift).isEmpty, let chars = event.characters, !chars.isEmpty,
+               chars.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                ui.cardFocus = q.allowCustomAnswer ? .field : .none
+                if focusTextFieldNow(), let field = panel.firstResponder as? NSTextView { field.keyDown(with: event) }
+                return true
+            }
+            return nil
+        case .field:
+            guard inField, let editor, let move else { return nil }
+            // Up from the start of the answer, or ⌃K/⌃P in an empty one, goes to the options.
+            // Else these are the field's own keys.
+            let atStart = editor.selectedRange() == NSRange(location: 0, length: 0)
+            if move < 0, !q.options.isEmpty, editor.string.isEmpty || (event.keyCode == 126 && atStart) {
+                ui.cardFocus = .option(q.options.count - 1)
+                panel.makeFirstResponder(nil)
+                return true
+            }
+            return false
+        case .none:
+            return nil
+        }
+    }
+
+    // MARK: - Answers kept on disk
+
+    private let answerShelf = AnswerShelf.standard()
+    /// The chat each request with answers belongs to, by request id.
+    private var answerThreads: [String: String] = [:]
+
+    private func startAnswers() {
+        for (request, entry) in answerShelf.load() {
+            answerThreads[request] = entry.thread
+            ui.questionStep[request] = entry.step
+            for (question, draft) in entry.drafts { ui.answerDrafts[request + "\u{1F}" + question] = draft }
+        }
+        watchAnswers()
+        watchAnswerRequests()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.answerShelf.saveNow(self.answerEntries)
+            }
+        }
+    }
+
+    /// The answers being written, grouped by request, for the shelf.
+    private var answerEntries: [String: AnswerShelf.Entry] {
+        var out: [String: AnswerShelf.Entry] = [:]
+        for (key, draft) in ui.answerDrafts where draft != AnswerDraft() {
+            let parts = key.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let thread = answerThreads[parts[0]] else { continue }
+            out[parts[0], default: .init(thread: thread, step: ui.questionStep[parts[0]] ?? 0, drafts: [:])]
+                .drafts[parts[1]] = draft
+        }
+        return out
+    }
+
+    private func watchAnswers() {
+        withObservationTracking { _ = (ui.answerDrafts, ui.questionStep) } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.answerShelf.save(self.answerEntries)
+                self.watchAnswers()
+            }
+        }
+    }
+
+    private func watchAnswerRequests() {
+        withObservationTracking { _ = store.threads } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.pruneAnswers()
+                self?.watchAnswerRequests()
+            }
+        }
+    }
+
+    /// Drops the answers to requests that are gone: their chat no longer waits on them, or the
+    /// chat itself is gone from an environment that is loaded.
+    private func pruneAnswers() {
+        let threads = store.threads
+        guard !answerThreads.isEmpty, !threads.isEmpty else { return }
+        let environments = Set(threads.keys.compactMap { $0.split(separator: "/").first.map(String.init) })
+        let gone = answerThreads.filter { request, thread in
+            if let t = threads[thread] { return t["pendingRuntimeRequest"]["id"].string != request }
+            return environments.contains(thread.split(separator: "/").first.map(String.init) ?? "")
+        }
+        for request in gone.keys { dropAnswers(request) }
+    }
+
+    private func dropAnswers(_ request: String) {
+        answerThreads[request] = nil
+        if ui.questionStep[request] != nil { ui.questionStep[request] = nil }
+        let prefix = request + "\u{1F}"
+        if ui.answerDrafts.keys.contains(where: { $0.hasPrefix(prefix) }) {
+            ui.answerDrafts = ui.answerDrafts.filter { !$0.key.hasPrefix(prefix) }
+        }
     }
 
     var mode: Mode { ui.mode }
@@ -427,6 +696,9 @@ final class PanelController {
         store.markReplySeen()
         let wasHidden = ui.mode == .hidden
         if wasHidden { place(on: NotchGeometry.screenUnderMouse()) }
+        // A request that waited while the island was away comes into view now: its keys wait a
+        // moment from here, so a key meant for something else answers nothing.
+        if wasHidden, let id = store.pendingRequest?.id { requestSeen = (id, Date()) }
         rememberFrontApp()
         present()
         panel.makeKey()
@@ -435,6 +707,9 @@ final class PanelController {
         // No chat focused: open straight onto the list of chats.
         if store.targetThreadId == nil && store.connection == .connected && !ui.pickerOpen && ui.onboarding == nil {
             setPicker(true)
+        } else if card != nil, cardMayTakeKeys, ui.cardFocus == .none {
+            // A question waits: the keys go to its card.
+            enterCard()
         } else {
             focusTextField()
         }
@@ -826,18 +1101,24 @@ final class PanelController {
     /// Focuses the visible text field; returns false when there is none.
     @discardableResult
     private func focusTextFieldNow() -> Bool {
-        var target = panel.contentView?.firstEditableText
-        // A selection's comment is open: it sits just above the message field, the lowest one.
-        // A comment that just closed can still be in the view while it fades: then the message
-        // field, the lowest, is the one.
-        // A question's own answer field sits above both and keeps the old rule when no comment is open.
-        if ui.editingClip != nil || store.pendingRequest == nil,
-           let fields = panel.contentView?.editableTexts, fields.count > 1 {
-            let byHeight = fields.sorted { $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY }
-            target = byHeight[ui.editingClip != nil ? 1 : 0]
+        guard let fields = panel.contentView?.editableTexts, !fields.isEmpty else { return false }
+        // Lowest first. The message field is the lowest; a selection's comment sits just above
+        // it, and a question's answer field above both. A comment that just closed can still be
+        // in the view while it fades: then the message field, the lowest, is the one.
+        let byHeight = fields.sorted { $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY }
+        var target = byHeight[0]
+        if ui.editingClip != nil, byHeight.count > 1 {
+            target = byHeight[1]
+        } else if card != nil, cardMayTakeKeys {
+            switch ui.cardFocus {
+            case .option: // the keys are on an option: no caret
+                panel.makeFirstResponder(nil)
+                return true
+            case .field: target = byHeight[byHeight.count - 1]
+            case .none: break
+            }
         }
-        guard let field = target else { return false }
-        let ok = panel.makeFirstResponder(field)
+        let ok = panel.makeFirstResponder(target)
         updateCursor()
         return ok
     }
@@ -852,6 +1133,7 @@ final class PanelController {
         if handleOnboardingKey(event) { return true }
         // An input method is composing: every key is its own until the text is in.
         if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        if let used = handleCardKey(event) { return used }
         // ⌃N, ⌃P and ⌃K are text keys while there is text to move in.
         if let step = Self.vimStep(event), ui.pickerOpen || (ui.draft.isEmpty && ui.editingClip == nil) {
             if ui.pickerOpen { movePicker(by: step) } else { scrollReply(by: step) }
@@ -906,9 +1188,6 @@ final class PanelController {
             submitAnswers(); return true
         case 36 where cmd && !ui.pickerOpen: // ⌘⏎ does what ⏎ does not: queue or steer
             sendDraft(steer: !Settings.enterSteers); return true
-        case 36 where mods.isEmpty && request?.kind == "user_input" && !ui.pickerOpen && !commenting
-            && ui.draft.isEmpty && ui.clips.isEmpty: // ⏎ on a question sends its answers
-            return request.map(enterOnQuestion) ?? false
         case 36 where answers: // ⏎
             Task { await store.respond(decision: "accept", request: request?.id) }; return true
         case 36 where ui.pickerOpen && mods.isEmpty: // ⏎ opens the highlighted chat, whatever holds the keys

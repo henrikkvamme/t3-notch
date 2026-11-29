@@ -49,7 +49,6 @@ final class OverlayUIState {
     var overHeaderButton = false
     /// The peek is for a request and stays until the request is handled.
     var peekSticky = false
-    var onSubmitAnswers: (() -> Void)?
     /// A message did not go out after the island closed: its peek stays until you look.
     var sendFailed = false
     /// ⏎ in the message field.
@@ -77,6 +76,19 @@ final class OverlayUIState {
     var answersSending = false
     /// The answers did not go out. They stay in the card.
     var answersFailed = false
+    /// The question each request's card shows, by request id. The card shows one at a time,
+    /// as T3 does.
+    var questionStep: [String: Int] = [:]
+    /// Where the keys are in the question card: on an option, in the answer field, or out of
+    /// the card (in the message field).
+    enum CardFocus: Equatable { case none, option(Int), field }
+    var cardFocus = CardFocus.none
+    /// The card's Next or Send button, and ⏎.
+    var onAdvanceQuestion: (() -> Void)?
+    /// Back to the question before.
+    var onPreviousQuestion: (() -> Void)?
+    /// A click on an option of the shown question.
+    var onPickOption: ((Int) -> Void)?
     /// The island's frame in the hosting view (top-left origin), for click-through.
     var islandFrame: CGRect = .zero
     /// An app is fullscreen on the notch screen; the status dot hides.
@@ -259,7 +271,7 @@ struct OverlayView: View {
     /// Changes inside the open island that should animate its size.
     private var layoutKey: [AnyHashable] {
         [store.connection.hashValue, store.protocolBreak?.reason, store.pendingRequest?.id,
-         store.pendingRequest?.item != nil, ui.pickerOpen, ui.pickerQuery, store.lastSendError,
+         store.pendingRequest?.item != nil, store.pendingRequest.flatMap { ui.questionStep[$0.id] }, ui.pickerOpen, ui.pickerQuery, store.lastSendError,
          store.latestReply?.text.count, store.latestReply?.images.count, store.latestReply?.thinking, store.nowLine != nil, store.targetThreadId, ui.clips.count, ui.missingPermissions.count, ui.editingClip, ui.hoveredClip,
          ui.onboarding, ui.onboardingKeysLit, ui.onboardingTried]
     }
@@ -535,25 +547,32 @@ struct OverlayView: View {
         // A question in T3's indigo, an approval in amber, with T3's sidebar labels.
         let isQuestion = req.kind == "user_input"
         let stateColor = isQuestion ? ThreadRow.indigo : ThreadRow.amber
+        let questions = isQuestion ? (req.item?["questions"].array ?? []).map(UserInputQuestion.init) : []
+        let step = questions.isEmpty ? 0 : min(max(ui.questionStep[req.id] ?? 0, 0), questions.count - 1)
         VStack(alignment: .leading, spacing: 8) {
-            Text(isQuestion ? "Awaiting Input" : "Pending Approval")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(stateColor)
-            if req.kind == "user_input", let questions = req.item?["questions"].array {
-                let parsed = questions.map(UserInputQuestion.init)
-                ForEach(Array(parsed.enumerated()), id: \.offset) { _, q in question(q, request: req.id) }
-                let answers = UserInputQuestion.answers(parsed) { draft(req.id, $0) }
-                HStack {
-                    if ui.answersFailed {
-                        Label("Not sent", systemImage: "exclamationmark.circle.fill")
-                            .font(.caption).foregroundStyle(.red).transition(.blurReplace)
+            HStack(spacing: 6) {
+                Text(isQuestion ? "Awaiting Input" : "Pending Approval")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(stateColor)
+                Spacer(minLength: 8)
+                if questions.count > 1 {
+                    // Back to the question before; its place stays on the first one, so nothing moves.
+                    Button { ui.onPreviousQuestion?() } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                            .frame(width: 18, height: 18).contentShape(Rectangle())
                     }
-                    Spacer()
-                    Button(ui.answersFailed ? "Send again" : parsed.count == 1 ? "Send answer" : "Send answers") {
-                        ui.onSubmitAnswers?() // ⏎ and ⌘⏎ too, see `handleKey`
-                    }
-                        .disabled(answers == nil || ui.answersSending) // as in T3: every question needs an answer
-                        .buttonStyle(.glassProminent)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .opacity(step > 0 ? 1 : 0)
+                    .disabled(step == 0)
+                    Text("\(step + 1)/\(questions.count)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .contentTransition(.numericText(value: Double(step)))
+                }
+            }
+            if isQuestion {
+                if !questions.isEmpty {
+                    questionStep(questions, step: step, request: req.id)
                 }
             } else {
                 Text(approvalTitle(req)).font(.callout.weight(.semibold))
@@ -564,13 +583,14 @@ struct OverlayView: View {
                         .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.35)))
                         .transition(.blurReplace)
                 }
+                // ⏎ accepts, ⌘⏎ accepts for the session, ⌘⌫ declines (see `handleKey`).
                 HStack(spacing: 8) {
-                    Button("Decline  ⌘⌫") { Task { await store.respond(decision: "decline", request: req.id) } }
+                    Button("Decline") { Task { await store.respond(decision: "decline", request: req.id) } }
                         .buttonStyle(.glass)
                     Spacer()
-                    Button("For session  ⌘⏎") { Task { await store.respond(decision: "acceptForSession", request: req.id) } }
+                    Button("For session") { Task { await store.respond(decision: "acceptForSession", request: req.id) } }
                         .buttonStyle(.glass)
-                    Button("Accept  ⏎") { Task { await store.respond(decision: "accept", request: req.id) } }
+                    Button("Accept") { Task { await store.respond(decision: "accept", request: req.id) } }
                         .buttonStyle(.glassProminent)
                         .tint(.orange)
                 }
@@ -583,16 +603,53 @@ struct OverlayView: View {
         .glassEffectID("request", in: glass)
     }
 
+    /// The question the card shows, and the button that goes on: Next, or Send on the last.
+    @ViewBuilder private func questionStep(_ questions: [UserInputQuestion], step: Int, request: String) -> some View {
+        let q = questions[step]
+        let last = step == questions.count - 1
+        // As in T3: Next needs this question answered, Send needs every one.
+        let ready = last ? UserInputQuestion.answers(questions) { draft(request, $0) } != nil
+                         : q.isAnswered(draft(request, q.id))
+        let scrollTarget: String? = switch ui.cardFocus {
+        case .option(let i): "option-\(i)"
+        case .field: "field"
+        case .none: nil
+        }
+        CardScroll(reset: request, cap: questionCap, target: scrollTarget) {
+            question(q, request: request)
+                .id("step-\(step)")
+                // The new question blurs in; the old one is gone at once, so only one answer field
+                // is there to take the keys.
+                .transition(AnyTransition.asymmetric(insertion: AnyTransition(.blurReplace), removal: .identity))
+        }
+        HStack {
+            if ui.answersFailed {
+                Label("Not sent", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption).foregroundStyle(.red).transition(.blurReplace)
+            }
+            Spacer()
+            Button(!last ? "Next" : ui.answersFailed ? "Send again" : questions.count == 1 ? "Send answer" : "Send answers") {
+                ui.onAdvanceQuestion?() // ⏎ too, and ⌘⏎ sends; see `handleKey`
+            }
+            .disabled(!ready || ui.answersSending)
+            .buttonStyle(.glassProminent)
+        }
+    }
+
+    /// The most a question takes in the card before it scrolls, so the reply and the message
+    /// field keep their room in the island's fixed height.
+    private var questionCap: CGFloat { ui.mode == .expanded ? max(120, bodyHeight - 250) : 200 }
+
     @ViewBuilder private func question(_ q: UserInputQuestion, request: String) -> some View {
         let d = draft(request, q.id)
         let key = Self.draftKey(request, q.id)
+        let cursor: Int? = if case .option(let i) = ui.cardFocus { i } else { nil }
         VStack(alignment: .leading, spacing: 6) {
-            Text(q.title).font(.callout.weight(.semibold))
+            Text(q.title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if !q.options.isEmpty {
                 OptionList(options: q.options.map { (q.value(of: $0), $0.label) }, multi: q.multiSelect,
-                           selected: q.options.map(q.value(of:)).filter { q.isPicked($0, in: d) }) { value in
-                    withAnimation(Motion.snappy) { ui.answerDrafts[key] = q.toggling(value, on: draft(request, q.id)) }
-                }
+                           selected: q.options.map(q.value(of:)).filter { q.isPicked($0, in: d) },
+                           cursor: cursor) { ui.onPickOption?($0) }
             }
             if q.allowCustomAnswer {
                 TextField(q.options.isEmpty ? "Your answer" : "Or type your own answer",
@@ -603,8 +660,12 @@ struct OverlayView: View {
                     .textFieldStyle(.plain)
                     .padding(8)
                     .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
+                    // A click in the field takes the keys from the options.
+                    .simultaneousGesture(TapGesture().onEnded { ui.cardFocus = .field })
+                    .id("field")
             }
         }
+        .padding(.bottom, 1)
     }
 
     private static func draftKey(_ request: String, _ question: String) -> String { request + "\u{1F}" + question }
@@ -823,30 +884,80 @@ struct OverlayView: View {
     }
 }
 
-/// Options for a question, with a radio symbol that morphs on selection.
+/// Options for a question, with a radio symbol that morphs on selection. The option the
+/// keys are on has the chat list's quiet highlight, which slides between rows.
 private struct OptionList: View {
     let options: [(value: String, label: String)]
     /// Checkboxes in place of radio buttons.
     let multi: Bool
     let selected: [String]
-    let onPick: (String) -> Void
+    /// The option the keys are on, if they are on one.
+    let cursor: Int?
+    let onPick: (Int) -> Void
+    @Namespace private var highlight
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(options, id: \.value) { option in
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(options.enumerated()), id: \.element.value) { i, option in
                 let on = selected.contains(option.value)
-                Button { onPick(option.value) } label: {
-                    HStack {
+                Button { onPick(i) } label: {
+                    HStack(alignment: .firstTextBaseline) {
                         Image(systemName: multi ? (on ? "checkmark.square.fill" : "square")
                                                 : (on ? "largecircle.fill.circle" : "circle"))
                             .contentTransition(.symbolEffect(.replace))
                         Text(option.label).multilineTextAlignment(.leading)
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background {
+                        if cursor == i {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(.white.opacity(0.12))
+                                .matchedGeometryEffect(id: "cursor", in: highlight)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .font(.callout)
+                .id("option-\(i)")
             }
+        }
+        // The text lines up with the question; the highlight reaches past it.
+        .padding(.horizontal, -8)
+        .animation(Motion.select, value: cursor)
+    }
+}
+
+/// The shown question, scrolled inside the card when it is taller than `cap`. Its height only
+/// grows while one request shows, so stepping back to a shorter question moves nothing.
+private struct CardScroll<Content: View>: View {
+    /// The request; a new one measures again.
+    let reset: String
+    let cap: CGFloat
+    /// The row the keys are on, kept in view.
+    let target: String?
+    @ViewBuilder let content: Content
+    @State private var tallest: CGFloat = 0
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { h in
+                        if h > tallest { tallest = h }
+                    }
+            }
+            .scrollIndicators(.automatic)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(max(tallest, 1), cap))
+            .onChange(of: target) { _, id in
+                guard let id else { return }
+                withAnimation(Motion.snappy) { proxy.scrollTo(id) }
+            }
+            .onChange(of: reset) { tallest = 0 }
         }
     }
 }

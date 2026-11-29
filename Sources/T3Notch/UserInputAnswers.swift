@@ -3,7 +3,7 @@ import Foundation
 /// Answers to a T3 user-input request, built exactly as T3's own clients build them
 /// (`packages/client-runtime/src/state/pendingUserInput.ts`), so the agent gets the same
 /// answer from the island as from the T3 window.
-struct AnswerDraft: Equatable {
+struct AnswerDraft: Equatable, Codable {
     /// Typed text; nil until the user types (the field then shows `initialAnswer`).
     var custom: String?
     /// Picked option values, in the order picked.
@@ -90,6 +90,9 @@ struct UserInputQuestion {
         if allowCustomAnswer, trimmedOrNil(customText(d)) != nil { return false }
         return validPicks(d).contains(value)
     }
+
+    /// The question has an answer: Enter and Next may go on from it.
+    func isAnswered(_ d: AnswerDraft) -> Bool { resolve(d) != nil }
 
     /// Every question's answer, or nil while any is unanswered.
     static func answers(_ questions: [UserInputQuestion], drafts: (String) -> AnswerDraft) -> [String: JSON]? {
