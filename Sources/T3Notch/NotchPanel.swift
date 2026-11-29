@@ -354,6 +354,15 @@ final class PanelController {
         let id = store.pendingRequest?.id
         guard id != requestSeen?.id else { return }
         requestSeen = id.map { ($0, Date()) }
+        ui.answersFailed = false
+        // A question's own field takes the keys when its card comes, and the message field when it goes.
+        // Not while you write a message: your text keeps the keys.
+        if ui.mode == .expanded, panel.isKeyWindow, ui.draft.isEmpty, ui.clips.isEmpty, !ui.pickerOpen {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.ui.draft.isEmpty, !self.ui.pickerOpen else { return }
+                self.focusTextFieldNow()
+            }
+        }
         // Handled somewhere else: its peek has nothing more to ask.
         if id == nil, ui.mode == .peek, ui.peekSticky {
             ui.peekSticky = false
@@ -368,12 +377,39 @@ final class PanelController {
               let questions = req.item?["questions"].array else { return }
         let prefix = req.id + "\u{1F}"
         let parsed = questions.map(UserInputQuestion.init)
-        guard let answers = UserInputQuestion.answers(parsed, drafts: { self.ui.answerDrafts[prefix + $0] ?? AnswerDraft() })
+        guard !ui.answersSending,
+              let answers = UserInputQuestion.answers(parsed, drafts: { self.ui.answerDrafts[prefix + $0] ?? AnswerDraft() })
         else { return }
+        ui.answersSending = true
+        ui.answersFailed = false
         Task {
-            guard await store.answer(answers, request: req.id) else { return }
+            let sent = await store.answer(answers, request: req.id)
+            ui.answersSending = false
+            guard sent else {
+                withAnimation(Motion.snappy) { ui.answersFailed = true }
+                return
+            }
             ui.answerDrafts = ui.answerDrafts.filter { !$0.key.hasPrefix(prefix) }
+            // The card goes: the keys go back to the message field.
+            focusTextField()
         }
+    }
+
+    /// ⏎ on a question. It sends when every question has an answer and you gave at least one
+    /// of them here, so a key meant for something else sends nothing. In an answer field with
+    /// questions still open, it moves to the next field. True when the key is used.
+    private func enterOnQuestion(_ req: Store.PendingRequest) -> Bool {
+        guard let questions = req.item?["questions"].array,
+              requestSeen.map({ $0.id == req.id && Date().timeIntervalSince($0.at) > 0.3 }) == true else { return false }
+        let prefix = req.id + "\u{1F}"
+        let parsed = questions.map(UserInputQuestion.init)
+        let touched = ui.answerDrafts.contains { $0.key.hasPrefix(prefix) && $0.value != AnswerDraft() }
+        let complete = UserInputQuestion.answers(parsed, drafts: { self.ui.answerDrafts[prefix + $0] ?? AnswerDraft() }) != nil
+        if complete, touched { submitAnswers(); return true }
+        guard (panel.firstResponder as? NSTextView)?.isFieldEditor == true else { return false }
+        panel.selectNextKeyView(nil)
+        updateCursor()
+        return true
     }
 
     var mode: Mode { ui.mode }
@@ -780,7 +816,9 @@ final class PanelController {
     /// collapsed input has no stray cursor and the open one always has a visible one.
     private func updateCursor() {
         guard let editor = panel.firstResponder as? NSTextView else { return }
-        let showing = ui.pickerOpen || ui.inputShows
+        // A field editor is a one-line field's own editor (an answer, the chat search): it is
+        // always in view. Only the message field can be collapsed.
+        let showing = editor.isFieldEditor || ui.pickerOpen || ui.inputShows
         editor.insertionPointColor = showing ? .controlAccentColor : .clear
         editor.updateInsertionPointStateAndRestartTimer(true)
     }
@@ -868,6 +906,9 @@ final class PanelController {
             submitAnswers(); return true
         case 36 where cmd && !ui.pickerOpen: // ⌘⏎ does what ⏎ does not: queue or steer
             sendDraft(steer: !Settings.enterSteers); return true
+        case 36 where mods.isEmpty && request?.kind == "user_input" && !ui.pickerOpen && !commenting
+            && ui.draft.isEmpty && ui.clips.isEmpty: // ⏎ on a question sends its answers
+            return request.map(enterOnQuestion) ?? false
         case 36 where answers: // ⏎
             Task { await store.respond(decision: "accept", request: request?.id) }; return true
         case 36 where ui.pickerOpen && mods.isEmpty: // ⏎ opens the highlighted chat, whatever holds the keys

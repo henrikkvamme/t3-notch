@@ -73,6 +73,10 @@ final class OverlayUIState {
     /// Answers being composed, keyed by request and question id, so a new request or another
     /// chat never inherits them.
     var answerDrafts: [String: AnswerDraft] = [:]
+    /// The answers are on their way to T3: a second send waits.
+    var answersSending = false
+    /// The answers did not go out. They stay in the card.
+    var answersFailed = false
     /// The island's frame in the hosting view (top-left origin), for click-through.
     var islandFrame: CGRect = .zero
     /// An app is fullscreen on the notch screen; the status dot hides.
@@ -540,9 +544,15 @@ struct OverlayView: View {
                 ForEach(Array(parsed.enumerated()), id: \.offset) { _, q in question(q, request: req.id) }
                 let answers = UserInputQuestion.answers(parsed) { draft(req.id, $0) }
                 HStack {
+                    if ui.answersFailed {
+                        Label("Not sent", systemImage: "exclamationmark.circle.fill")
+                            .font(.caption).foregroundStyle(.red).transition(.blurReplace)
+                    }
                     Spacer()
-                    Button("Send answers") { ui.onSubmitAnswers?() } // ⌘⏎ too, see `handleKey`
-                        .disabled(answers == nil) // as in T3: every question needs an answer
+                    Button(ui.answersFailed ? "Send again" : parsed.count == 1 ? "Send answer" : "Send answers") {
+                        ui.onSubmitAnswers?() // ⏎ and ⌘⏎ too, see `handleKey`
+                    }
+                        .disabled(answers == nil || ui.answersSending) // as in T3: every question needs an answer
                         .buttonStyle(.glassProminent)
                 }
             } else {
