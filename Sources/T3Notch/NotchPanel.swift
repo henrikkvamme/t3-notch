@@ -192,6 +192,8 @@ final class PanelController {
         ui.onAdvanceQuestion = { [weak self] in self?.advanceQuestion() }
         ui.onPreviousQuestion = { [weak self] in self?.previousQuestion() }
         ui.onPickOption = { [weak self] i in self?.pickOption(i) }
+        ui.onMoveBack = { [weak self] in self?.moveBack() }
+        ui.onMoveDraft = { [weak self] i in self?.moveDraft(toRow: i) }
         startDrafts()
         startAnswers()
         watchRequest()
@@ -246,6 +248,84 @@ final class PanelController {
         ui.anchorReply() // a new chat starts at the top of its reply
         show(next)
         ui.draftChats = shelf.chats
+        checkMove()
+    }
+
+    // MARK: - Moving a draft to another chat
+
+    /// The last move of work from one chat to another: a whole draft (⌘⏎ in the chat list) or a
+    /// selection that routing sent away from the last opened chat. ⌘Z, or the mark beside the
+    /// chat's name, takes it back while the draft is as the move left it.
+    private struct DraftMove {
+        let origin: String
+        let dest: String
+        /// What went over.
+        let moved: ChatDraft
+        /// What the destination held before.
+        let destBefore: ChatDraft
+        /// What the destination held after, to see that nothing changed since.
+        let afterText: String
+        let afterClips: [UUID]
+    }
+    private var lastMove: DraftMove?
+
+    private func noteMove(origin: String, dest: String, moved: ChatDraft, destBefore: ChatDraft) {
+        let now = liveDraft
+        lastMove = DraftMove(origin: origin, dest: dest, moved: moved, destBefore: destBefore,
+                             afterText: now.text, afterClips: now.clips.map(\.id))
+        withAnimation(Motion.snappy) { ui.moveBack = origin }
+    }
+
+    /// The move can still be taken back: the island shows its destination as the move left it.
+    private var moveFits: Bool {
+        guard let m = lastMove, draftOwner == m.dest else { return false }
+        let now = liveDraft
+        return now.text == m.afterText && now.clips.map(\.id) == m.afterClips
+    }
+
+    /// Forgets the move once the draft changed, was sent, or the island went to another chat.
+    private func checkMove() {
+        guard lastMove != nil, !moveFits else { return }
+        lastMove = nil
+        withAnimation(Motion.snappy) { ui.moveBack = nil }
+    }
+
+    /// ⌘⏎ in the chat list, or its row's button: the whole draft (text and every selection)
+    /// goes to that chat, after what waits there. The island goes with it.
+    func moveDraft(toRow index: Int) {
+        let rows = store.pickerRows(query: ui.picker.query)
+        guard rows.indices.contains(index), let dest = rows[index]["key"].string else { return }
+        moveDraft(to: dest)
+    }
+
+    private func moveDraft(to dest: String) {
+        let moving = liveDraft
+        guard let origin = draftOwner, dest != origin, !moving.isEmpty, store.threads[dest] != nil,
+              // An attachment in T3's own field has no picture here: it cannot go to another chat.
+              !moving.clips.contains(where: { $0.t3 != nil }) else { NSSound.beep(); return }
+        show(ChatDraft()) // the origin keeps nothing
+        withAnimation(Motion.content) {
+            store.focusedThreadId = dest
+            ui.pickerOpen = false
+            ui.picker.query = ""
+        }
+        let before = liveDraft
+        show(moving.after(before))
+        noteMove(origin: origin, dest: dest, moved: moving, destBefore: before)
+        focusTextField()
+    }
+
+    /// Takes the last move back: what went over returns to the chat it came from, after
+    /// anything that came there since, and the island goes back to that chat.
+    func moveBack() {
+        guard moveFits, let m = lastMove else { return }
+        lastMove = nil
+        withAnimation(Motion.snappy) { ui.moveBack = nil }
+        show(m.destBefore)
+        withAnimation(Motion.content) { store.focusedThreadId = m.origin }
+        guard draftOwner == m.origin else { return }
+        show(m.moved.after(liveDraft))
+        focusTextField()
     }
 
     /// Saves the drafts when the island's own changes.
@@ -254,6 +334,7 @@ final class PanelController {
             Task { @MainActor in
                 guard let self else { return }
                 self.shelf.save(live: self.liveDraft, owner: self.draftOwner ?? self.store.focusedThreadId)
+                self.checkMove()
                 self.watchDraft()
             }
         }
@@ -1278,6 +1359,10 @@ final class PanelController {
             hide(); return true
         case 13 where mods == .command: // ⌘W
             hide(); return true
+        case 6 where mods == .command && moveFits: // ⌘Z right after a move takes it back
+            moveBack(); return true
+        case 36 where ui.pickerOpen && mods == .command: // ⌘⏎ in the list moves the draft to that chat
+            moveDraft(toRow: ui.picker.index); return true
         case 51 where cmd && answers: // ⌘⌫
             Task { await store.respond(decision: "decline", request: request?.id) }; return true
         case 116: // Page Up

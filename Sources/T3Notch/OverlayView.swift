@@ -70,6 +70,12 @@ final class OverlayUIState {
     var onPreviousQuestion: (() -> Void)?
     /// A click on an option of the shown question.
     var onPickOption: ((Int) -> Void)?
+    /// Work just moved here from this chat (a draft from the list, or a routed selection).
+    /// A mark beside the chat's name takes it back.
+    var moveBack: String?
+    var onMoveBack: (() -> Void)?
+    /// The list's second action: the whole draft goes to that row's chat.
+    var onMoveDraft: ((Int) -> Void)?
     /// The island's frame in the hosting view (top-left origin), for click-through.
     var islandFrame: CGRect = .zero
     /// An app is fullscreen on the notch screen; the status dot hides.
@@ -386,6 +392,18 @@ struct OverlayView: View {
                         .id(store.targetThreadId) // a new thread blurs in instead of morphing letters
                         .transition(.blurReplace)
                         .layoutPriority(1)
+                    if let from = ui.moveBack, ui.mode == .expanded {
+                        // Calm: the accent arrow says the work came from another chat; a click
+                        // sends it back there.
+                        Button { ui.onMoveBack?() } label: {
+                            Image(systemName: "arrow.uturn.backward").font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 18, height: 18).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Back to \(store.threads[from]?["title"].string ?? "the chat before")")
+                        .transition(.blurReplace.combined(with: .scale(0.6)))
+                    }
                     if ui.mode == .expanded, !project.isEmpty {
                         Text(project).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                             .transition(.blurReplace)
@@ -713,7 +731,8 @@ struct OverlayView: View {
     }
 
     private var picker: some View {
-        ChatPicker(store: store, ui: ui.picker, glass: glass, onPick: pick(index:))
+        ChatPicker(store: store, ui: ui.picker, glass: glass, onPick: pick(index:),
+                   onMove: ui.draft.isEmpty && ui.clips.isEmpty ? nil : ui.onMoveDraft)
     }
 
     private func protocolBanner(_ b: Store.ProtocolBreak) -> some View {

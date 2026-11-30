@@ -49,6 +49,8 @@ struct ChatPicker: View {
     @Bindable var ui: PickerState
     let glass: Namespace.ID
     let onPick: (Int) -> Void
+    /// Moves the island's draft to the row's chat; nil while there is no draft.
+    var onMove: ((Int) -> Void)? = nil
 
     var body: some View {
         let rows = store.pickerRows(query: ui.query)
@@ -64,7 +66,7 @@ struct ChatPicker: View {
                 ScrollView {
                     ZStack(alignment: .topLeading) {
                         PickerHighlight(ui: ui, proxy: proxy)
-                        PickerRows(rows: rows, projects: store.projects, ui: ui, onPick: onPick)
+                        PickerRows(rows: rows, projects: store.projects, ui: ui, onPick: onPick, onMove: onMove)
                     }
                     .coordinateSpace(.named("pickerRows"))
                 }
@@ -103,6 +105,7 @@ private struct PickerRows: View {
     let projects: [String: JSON]
     let ui: PickerState
     let onPick: (Int) -> Void
+    let onMove: ((Int) -> Void)?
 
     var body: some View {
         let now = Date()
@@ -111,6 +114,11 @@ private struct PickerRows: View {
                 ThreadRow(thread: t, project: projects[Store.projectKey(for: t)], now: now)
                     .contentShape(Rectangle())
                     .onTapGesture { onPick(i) }
+                    .contextMenu {
+                        if let onMove {
+                            Button("Move the draft here", systemImage: "arrow.turn.down.right") { onMove(i) }
+                        }
+                    }
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("pickerRows")) }) { frame in
                         if ui.rowFrames[i] != frame { ui.rowFrames[i] = frame }
                     }

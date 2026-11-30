@@ -12,14 +12,16 @@ struct ChatDraft: Codable {
     func after(_ other: ChatDraft) -> ChatDraft {
         guard !other.isEmpty else { return self }
         guard !isEmpty else { return other }
-        // The older text is in front: this draft's chips move right by its length.
-        let shift = (other.text as NSString).length + 1
+        // The older text is in front: this draft's chips move right by its length. A line
+        // break joins two texts; a draft of selections only adds none.
+        let joint = other.text.isEmpty || text.isEmpty ? "" : "\n"
+        let shift = (other.text as NSString).length + (joint as NSString).length
         let moved = clips.map { clip -> Clip in
             var clip = clip
             clip.offset = clip.offset.map { $0 + shift }
             return clip
         }
-        return ChatDraft(text: other.text + "\n" + text, clips: other.clips + moved)
+        return ChatDraft(text: other.text + joint + text, clips: other.clips + moved)
     }
 }
 
