@@ -507,6 +507,8 @@ struct OverlayView: View {
             // Exactly the text's height, capped; a ScrollView's own ideal height can go stale.
             // What you reveal of the history is added to it.
             .modifier(ReplyHeight(ui: ui))
+            // More chat above or below fades out at that edge.
+            .modifier(EdgeFade())
             .onChange(of: ui.mode, initial: true) { _, mode in ui.historyFollows(mode) }
             .onChange(of: r.text) {
                 // Follow the stream only while you are at its end: reading further up stays put.
@@ -934,6 +936,7 @@ private struct CardScroll<Content: View>: View {
             .scrollIndicators(.automatic)
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: min(max(tallest, 1), cap))
+            .modifier(EdgeFade(length: 18))
             .onChange(of: target) { _, id in
                 guard let id else { return }
                 withAnimation(Motion.snappy) { proxy.scrollTo(id) }

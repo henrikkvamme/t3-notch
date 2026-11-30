@@ -70,6 +70,7 @@ struct ChatPicker: View {
                 }
                 .scrollIndicators(.never)
                 .frame(maxHeight: .infinity, alignment: .top)
+                .modifier(EdgeFade(length: 20))
                 // The row under the pointer is the highlighted one, also while the list scrolls
                 // under a pointer that is still. The keys take over until the pointer or the
                 // list moves again.

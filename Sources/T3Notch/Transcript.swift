@@ -262,3 +262,42 @@ struct RunClock: View {
         return "\(s / 3600)h \(String(format: "%02d", s % 3600 / 60))m"
     }
 }
+
+/// Fades a scroll view's top edge to clear while there is more above, and its bottom edge while
+/// there is more below. A mask, not a colour, so it works on any background. The edges are kept
+/// in this view's own state and change only when one of them flips, so scrolling redraws
+/// nothing else.
+struct EdgeFade: ViewModifier {
+    var length: CGFloat = 28
+    @State private var above = false
+    @State private var below = false
+
+    func body(content: Content) -> some View {
+        content
+            // A few points of slack: a list that rests a hair off its edge shows no fade.
+            .onScrollGeometryChange(for: [Bool].self, of: { g in
+                [g.visibleRect.minY > 4, g.visibleRect.maxY < g.contentSize.height - 4]
+            }) { _, edges in
+                withAnimation(Motion.snappy) {
+                    if above != edges[0] { above = edges[0] }
+                    if below != edges[1] { below = edges[1] }
+                }
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    edge(fading: above, from: .bottom, to: .top)
+                    Rectangle()
+                    edge(fading: below, from: .top, to: .bottom)
+                }
+            }
+    }
+
+    /// Solid while there is nothing beyond the edge; a ramp to clear while there is.
+    private func edge(fading: Bool, from: UnitPoint, to: UnitPoint) -> some View {
+        ZStack {
+            Rectangle().opacity(fading ? 0 : 1)
+            LinearGradient(colors: [.black, .clear], startPoint: from, endPoint: to)
+        }
+        .frame(height: length)
+    }
+}

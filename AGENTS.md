@@ -32,6 +32,10 @@ self-update. `make install` quits and replaces only the dev copy.
   field's chat name (or the chat list's shortcut) opens the island's own `ChatPicker` under it, with its
   own `PickerState`; a pick sets the target chat, as ⇥ does.
 - `Sources/T3Notch/ChatPicker.swift`: the chat list and `PickerState` (search, highlight, pointer).
+- `Sources/T3Notch/Transcript.swift`: the chat history, the reply's scroll control (`ReplyScroller`) and
+  `EdgeFade`, which fades a scroll area's edge while there is more beyond it. The reply, the chat list and
+  the question card use it. Its state is the view's own and flips only at an edge, so a scroll redraws
+  nothing else.
 - `Sources/T3Notch/UserInputAnswers.swift`: the answers to a question, built as T3's own client builds them.
   The card (`OverlayView.requestCard`) shows one question at a time; its keys are `handleCardKey` in
   `NotchPanel.swift`. Unsent answers are kept per request in `answers.json` (`AnswerShelf` in
