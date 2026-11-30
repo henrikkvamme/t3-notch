@@ -11,7 +11,8 @@ final class SettingsController {
     private var resignObserver: Any?
     private var keyMonitor: Any?
     private var closeTask: Task<Void, Never>?
-    private static let size = CGSize(width: 340, height: 600)
+    /// Room for the card with routing open; the card sits at the top and the rest lets clicks through.
+    private static let size = CGSize(width: 340, height: 820)
 
     init(store: Store, updater: Updater, ui: OverlayUIState, actions: SettingsModel.Actions) {
         model = SettingsModel(store: store, updater: updater, ui: ui, actions: actions)
@@ -176,11 +177,70 @@ final class SettingsModel {
     var checking = false
     var upToDate = false
 
+    // Routing (see Routing.swift). The key is never kept here: the field is empty after a save.
+    var routeSelections = Routing.enabled {
+        didSet {
+            Routing.enabled = routeSelections
+            if routeSelections, routeHasKey, routeKeyState == .unknown { checkRouteKey() }
+        }
+    }
+    var routeSendsMessages = Routing.sendsMessages {
+        didSet { Routing.sendsMessages = routeSendsMessages }
+    }
+    var routeEndpoint = Routing.endpoint
+    var routeModel = Routing.model
+    var routeKeyInput = ""
+    var routeHasKey = false
+    var routeKeyState = Routing.keyState
+    var routeChecking = false
+    @ObservationIgnored private var keyStateObserver: Any?
+
     init(store: Store, updater: Updater, ui: OverlayUIState, actions: Actions) {
         self.store = store
         self.updater = updater
         self.ui = ui
         self.actions = actions
+        keyStateObserver = NotificationCenter.default.addObserver(forName: Routing.keyStateChanged, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.routeKeyState = Routing.keyState }
+        }
+    }
+
+    /// ⏎ in the key field: the key goes to the Keychain, and one small call checks it.
+    func saveRouteKey() {
+        let key = routeKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        routeKeyInput = ""
+        guard !key.isEmpty else { return }
+        routeHasKey = RouteKey.save(key)
+        Routing.keyState = .unknown
+        checkRouteKey()
+    }
+
+    /// Takes the endpoint and model as typed (empty means the default), then checks the key.
+    func saveRouteTarget() {
+        Routing.endpoint = routeEndpoint
+        Routing.model = routeModel
+        routeEndpoint = Routing.endpoint
+        routeModel = Routing.model
+        Routing.keyState = .unknown
+        checkRouteKey()
+    }
+
+    func checkRouteKey() {
+        guard let key = RouteKey.read(), !routeChecking else { return }
+        routeChecking = true
+        Task {
+            let state: Routing.KeyState
+            do throws(RouteFailure) {
+                try await DecisionClient(key: key).check()
+                state = .works
+            } catch {
+                if case .refused = error { state = .refused } else { state = .failing }
+                Routing.log.notice("key check: \(error.description, privacy: .public)")
+            }
+            Routing.keyState = state
+            routeChecking = false
+        }
     }
 
     func refresh() {
@@ -193,6 +253,13 @@ final class SettingsModel {
         browserConnected = BrowserBridge.shared.isConnected
         launchAtLogin = SMAppService.mainApp.status == .enabled
         upToDate = false
+        RouteKey.forget()
+        routeHasKey = RouteKey.read() != nil
+        routeSelections = Routing.enabled
+        routeSendsMessages = Routing.sendsMessages
+        routeEndpoint = Routing.endpoint
+        routeModel = Routing.model
+        routeKeyState = Routing.keyState
     }
 
     /// Copies the bundled extension to Application Support (a folder the browser can keep
@@ -329,6 +396,8 @@ private struct SettingsView: View {
             row("Select with ⌃⌥", caption: "Hold Control and Option in any app, then click to comment on what is under the pointer. Tap them and select mode stays on until Esc",
                 isOn: $model.controlOptionSelect)
             divider
+            routing
+            divider
             extensionRow
             divider
             row("Hide status dot", isOn: Binding(get: { model.ui.dotHiddenByUser }, set: { model.ui.dotHiddenByUser = $0 }))
@@ -422,6 +491,64 @@ private struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
+    }
+
+    /// Routing: off, or on with where it asks and its key. The key state is a dot, not a sentence.
+    private var routing: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row("Route selections", caption: "A decision model picks the chat a selection belongs to. The picture, comment, app, page and chat names go to the provider",
+                isOn: $model.routeSelections)
+            if model.routeSelections {
+                VStack(alignment: .leading, spacing: 6) {
+                    routeField("Key", text: $model.routeKeyInput, secure: true,
+                               prompt: model.routeHasKey ? "Saved in Keychain" : "Paste the API key") { model.saveRouteKey() }
+                        .overlay(alignment: .trailing) { keyDot.padding(.trailing, 10) }
+                    routeField("Endpoint", text: $model.routeEndpoint, prompt: Routing.defaultEndpoint) { model.saveRouteTarget() }
+                    routeField("Model", text: $model.routeModel, prompt: Routing.defaultModel) { model.saveRouteTarget() }
+                }
+                .padding(.bottom, 4)
+                .transition(.blurReplace)
+                row("Send last messages", caption: "Each chat's last message goes too", isOn: $model.routeSendsMessages)
+                    .transition(.blurReplace)
+            }
+        }
+        .animation(Motion.content, value: model.routeSelections)
+    }
+
+    /// Green: the key works. Red: the provider refused it. Orange: the last call failed. None: not known.
+    @ViewBuilder private var keyDot: some View {
+        let stateColor: Color? = switch model.routeKeyState {
+        case .works: .green
+        case .refused: .red
+        case .failing: .orange
+        case .unknown: nil
+        }
+        let color = model.routeChecking ? .gray : stateColor
+        if model.routeHasKey, let color {
+            Circle().fill(color).frame(width: 7, height: 7)
+                .help(model.routeChecking ? "Checking" : model.routeKeyState == .works ? "Works"
+                      : model.routeKeyState == .refused ? "Key refused" : "Last call failed")
+                .transition(.opacity)
+        }
+    }
+
+    private func routeField(_ label: String, text: Binding<String>, secure: Bool = false, prompt: String,
+                            onSubmit: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 58, alignment: .leading)
+            Group {
+                if secure {
+                    SecureField("", text: text, prompt: Text(prompt))
+                } else {
+                    TextField("", text: text, prompt: Text(prompt))
+                }
+            }
+            .textFieldStyle(.plain).font(.system(size: 12)).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.trailing, secure ? 14 : 0)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.06)))
+            .onSubmit(onSubmit)
+        }
     }
 
     /// Label left (with an optional caption under it), switch right.
