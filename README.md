@@ -155,6 +155,8 @@ Releases are built by CI; see [RELEASING.md](RELEASING.md).
 | ⌘W | Close the island |
 | Page Up / Page Down | Scroll the reply |
 | ⌘K | Pick the chat (rebind in settings) |
+| ⌘⏎ in the chat list | Move the whole draft (text and selections) to the highlighted chat, after what waits there. A right-click on a row does the same |
+| ⌘Z after a move | Send the draft (or a routed selection) back to the chat it came from. Also the arrow beside the chat's name |
 | ⌘P | Clip part of the screen into the next message |
 | Hold ⌃⌥ | Select mode, from any app: point, click, comment, ⏎ (turn off in settings) |
 | ⌘O | Open the chat in T3, taking the draft and clips along (rebind in settings) |
@@ -204,7 +206,8 @@ After the click you can let go of the keys. The screen dims, and the comment fie
 | Click, drag, ⌃⌥ scroll | Select something else. The comment stays |
 
 The selection flies into the island, which opens on the chat you last opened in T3 or picked in the island;
-its name is under the field. There it is a chip. Select more, write a message, and ⏎ sends all of it. Each
+its name is under the field. With **Route selections** on, a decision model can send it to another chat
+(see *Routing* below). There it is a chip. Select more, write a message, and ⏎ sends all of it. Each
 selection keeps its own comment: click a chip to read or change it, and click its ✕ to remove the selection.
 
 The agent gets one picture per selection (the selection with what is around it), the app, the element and
@@ -241,8 +244,42 @@ Right-click (or ⌃-click) the status dot, or press ⌘, in the island. Esc or a
   steps while it works.
 - **Hide status dot** (⌥⇧Space).
 - **Launch at login**.
+- **Route selections** (off by default): a decision model picks the chat for each selection. Its key,
+  endpoint and model show when it is on. A dot by the key: green works, red the provider refused the key,
+  orange the last call failed. **Send last messages** (off by default) adds each chat's last message.
 - **Show island**, **Toggle dot**, **Show chats** and **Open in T3**: click the shortcut, then press new keys to rebind it (⎋ cancels).
 - **Reconnect**, **New token** and **Logs**; the circular arrows check for updates (green with the new version when one is out: click to install); the power button quits.
+
+## Routing
+
+With **Route selections** on and a key saved, select mode asks a decision model which chat a selection
+belongs to. The default is OpenRouter's Decisions endpoint (`https://openrouter.ai/api/alpha/decisions`) with
+`google/gemini-decision-1`. You can set another endpoint of the same shape and another model.
+
+- The first call goes at the click or at the end of the drag. If its answer is not sure (below 0.9) and you
+  wrote a comment, a second call with the comment goes at ⏎. The selection waits at most 1.5 s after ⏎.
+- The last opened chat wins, unless the model gives another chat at least 0.6. With the switch off, without a
+  key, on an error or after the 1.5 s, the selection goes where it went before.
+- No call when the island's draft already holds a selection (the next one goes with it), or when you pick a
+  chat in the comment card (⇥ or its list).
+- A selection that went to another chat shows an accent arrow beside the chat's name. A click on it or ⌘Z
+  sends it back.
+
+**What goes to the provider**, for each call:
+
+- A JPEG of the selection, at most 768 px on its longest side.
+- Your comment (only in the second call), the app's name, the window's title and the page's host (for example
+  `localhost:3000`), never the full address.
+- For up to 30 chats (always the last opened one): the title, the project, the branch, when you last opened
+  it, its last activity and its state.
+- With **Send last messages** on, also each chat's last message (at most 200 characters).
+
+The key is in the login Keychain (`<bundle id>.route-key`), never in a file, the settings or a log.
+
+Measured on fry with 12 fake chats and 22 fake cases (`scripts/route-check`), each run twice: 42 right, 0
+wrong, 2 left alone (the chat stayed where it was although another was right). 50 calls: median 285 ms,
+worst 482 ms (an earlier run had one call of 5.5 s; the 1.5 s limit covers that). Cost: about $0.00018 per
+call (about 1,800 input tokens).
 
 ## How it works
 

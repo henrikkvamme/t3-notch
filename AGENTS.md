@@ -32,6 +32,11 @@ self-update. `make install` quits and replaces only the dev copy.
   field's chat name (or the chat list's shortcut) opens the island's own `ChatPicker` under it, with its
   own `PickerState`; a pick sets the target chat, as ⇥ does.
 - `Sources/T3Notch/ChatPicker.swift`: the chat list and `PickerState` (search, highlight, pointer).
+- `Sources/T3Notch/Routing.swift`: routing. Settings, the Keychain key (`RouteKey`), the Decisions client
+  (`DecisionClient`) and `RouteSession`, which runs one selection's calls from the click to ⏎.
+  `PanelController.picked` waits for its verdict before the picture flies. The thresholds are constants in
+  `enum Routing`.
+- `Sources/T3Notch/RouteCheck.swift`: `--route-check`, `--store-route-key` and `--has-route-key`.
 - `Sources/T3Notch/Transcript.swift`: the chat history, the reply's scroll control (`ReplyScroller`) and
   `EdgeFade`, which fades a scroll area's edge while there is more beyond it. The reply, the chat list and
   the question card use it. Its state is the view's own and flips only at an edge, so a scroll redraws
@@ -145,6 +150,28 @@ picture to `$TMPDIR/t3notch-select-check/last.png`, so a check can look at it. T
 when the selection touches the island's frame (a click in it or a drag over it), and left out otherwise;
 the select overlays and the comment card never are. A test copy
 started with `open` has its own permissions; one started from a shell uses the shell's.
+
+## Moving a draft
+
+⌘⏎ in the island's chat list (or a row's right-click) moves the whole draft to that chat
+(`PanelController.moveDraft`). `ChatDraft.after` puts the destination's draft first, so nothing is lost and
+each selection keeps its place in the text. A routed selection is a move too. `lastMove` keeps what went
+over and what the destination held; ⌘Z or the arrow in the title wing (`ui.moveBack`) takes it back while
+the destination's draft is as the move left it. Any edit, a send or another chat forgets it, and ⌘Z is
+text undo again. A draft with an attachment from T3's own field does not move: the island has no picture
+of it.
+
+## Checking routing
+
+`T3Notch --route-check scripts/route-check/cases.json [--route-repeat N] [--route-detail low|high]
+[--route-model id]` (from `.build/release/`) runs the cases against fake chats and prints each decision,
+the top probabilities, the time and a summary with the cost. It starts no island and never connects to T3.
+It reads the key from `T3NOTCH_ROUTE_KEY`, else from the Keychain. The fake pictures come from
+`scripts/route-check/make-shots.py`. Never put real screens or chats in the cases.
+
+`T3Notch --store-route-key` saves the key it reads on stdin to the app's Keychain entry and quits, so a key
+can go to a Mac over ssh without showing it. Run it from the installed app's binary, so the Keychain entry
+trusts that app. `--has-route-key` says if one is saved.
 
 ## Checking the question card
 
