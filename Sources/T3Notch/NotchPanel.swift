@@ -345,9 +345,14 @@ final class PanelController {
 
     /// The request the island shows, and when it came.
     private var requestSeen: (id: String, at: Date)?
+    /// The shown request's item (its questions) had come at the last look. T3 sends the item on
+    /// the chat's own stream, so it can come after the request.
+    private var requestItemSeen = false
+    /// Answers that T3 took, for the request still in view: the card waits for T3 to let it go.
+    private var answersTaken: String?
 
     private func watchRequest() {
-        withObservationTracking { _ = store.pendingRequest?.id } onChange: { [weak self] in
+        withObservationTracking { _ = (store.pendingRequest?.id, store.pendingRequest?.item != nil) } onChange: { [weak self] in
             Task { @MainActor in
                 self?.requestChanged()
                 self?.watchRequest()
@@ -357,8 +362,26 @@ final class PanelController {
 
     private func requestChanged() {
         let id = store.pendingRequest?.id
+        let hasItem = store.pendingRequest?.item != nil
+        if let id, id == requestSeen?.id {
+            // The questions came after the request: the card comes into view now, takes the
+            // keys as it would have, and its keys wait a moment from here.
+            if hasItem, !requestItemSeen {
+                requestSeen = (id, Date())
+                if ui.mode == .expanded, panel.isKeyWindow, card != nil, cardMayTakeKeys, ui.cardFocus == .none { enterCard() }
+            }
+            requestItemSeen = hasItem
+            return
+        }
         guard id != requestSeen?.id else { return }
         requestSeen = id.map { ($0, Date()) }
+        requestItemSeen = hasItem
+        if answersTaken != nil {
+            // T3 let the answered request go: its answers go with it.
+            if let taken = answersTaken { dropAnswers(taken) }
+            answersTaken = nil
+            ui.answersSending = false
+        }
         ui.answersFailed = false
         ui.cardFocus = .none
         autoAdvance?.cancel()
@@ -389,15 +412,23 @@ final class PanelController {
         ui.answersFailed = false
         Task {
             let sent = await store.answer(answers, request: request)
-            ui.answersSending = false
             guard sent else {
+                ui.answersSending = false
                 withAnimation(Motion.snappy) { ui.answersFailed = true }
                 return
             }
-            dropAnswers(request)
             // The card goes: the keys go back to the message field.
             ui.cardFocus = .none
             focusTextField()
+            guard store.pendingRequest?.id == request else { ui.answersSending = false; dropAnswers(request); return }
+            // T3 took the answers, and the chat still shows the request until T3 says it is
+            // done. The card keeps the answers and waits, so it does not show them empty. If T3
+            // never lets it go, the card can send again.
+            answersTaken = request
+            try? await Task.sleep(for: .seconds(10))
+            guard answersTaken == request else { return }
+            answersTaken = nil
+            ui.answersSending = false
         }
     }
 

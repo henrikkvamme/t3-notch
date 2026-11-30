@@ -7,7 +7,9 @@ import AppKit
 /// Kinds: `text` (one question, text only), `single` (options, one choice), `multi` (a
 /// multi-select that is not required), `three` (three questions of mixed kinds, the default),
 /// `long` (a long title and many options) and `approval` (a command approval).
-/// `--question-fail` makes every send of answers fail, for the "Not sent" state. Answers being
+/// `--question-fail` makes every send of answers fail, for the "Not sent" state. `--question-slow`
+/// times it as T3 does: the question's item comes 2.5 s after the request, and the chat stops
+/// waiting 1 s after the answers went. Answers being
 /// written are kept in a scratch file of their own, so a relaunch with the same kind shows them.
 @MainActor
 final class QuestionCheck {
@@ -15,6 +17,7 @@ final class QuestionCheck {
 
     nonisolated(unsafe) static var kind: Kind?
     static let fails = CommandLine.arguments.contains("--question-fail")
+    static let slow = CommandLine.arguments.contains("--question-slow")
     static var answersFile: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("t3notch-question-check/answers.json")
     }
@@ -44,7 +47,14 @@ final class QuestionCheck {
         store.onDemoAnswer = { [weak self] answers in self?.answered(answers) ?? false }
         let (requestId, summaryKind, item) = request()
         store.demoConnect()
-        store.demoSetRequestItem(requestId, item)
+        if Self.slow {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.store.demoSetRequestItem(requestId, item)
+                self?.log("item arrived")
+            }
+        } else {
+            store.demoSetRequestItem(requestId, item)
+        }
         let now = ISO8601DateFormatter().string(from: Date())
         thread = [
             "id": .string(Self.threadId), "title": "Plan the release", "projectId": "p-check",
@@ -69,7 +79,7 @@ final class QuestionCheck {
             "projects": [["id": "p-check", "title": "t3-notch", "workspaceRoot": "/tmp/t3-notch"]],
         ]])
         store.focusedThreadId = Store.key("demo", Self.threadId)
-        log("showing \(kind.rawValue)" + (Self.fails ? ", sends fail" : ""))
+        log("showing \(kind.rawValue)" + (Self.fails ? ", sends fail" : "") + (Self.slow ? ", slow" : ""))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.panel.expand() }
     }
 
@@ -83,6 +93,14 @@ final class QuestionCheck {
     /// Prints what would have gone to T3, and the chat no longer waits.
     private func handled(_ what: String) {
         log("sent \(what)")
+        guard !Self.slow else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.stopWaiting() }
+            return
+        }
+        stopWaiting()
+    }
+
+    private func stopWaiting() {
         thread["pendingRuntimeRequest"] = .null
         thread["status"] = "running"
         thread["activityRunStatus"] = "running"

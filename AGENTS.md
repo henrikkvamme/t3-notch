@@ -152,7 +152,10 @@ started with `open` has its own permissions; one started from a shell uses the s
 question. It never connects to T3 and sends nothing: the answers or the decision are printed to stdout and the
 card goes. Kinds: `text` (text only), `single` (options, one choice), `multi` (a multi-select that is not
 required), `three` (three questions of mixed kinds, the default), `long` (a long title and many options) and
-`approval`. `--question-fail` makes every send of answers fail, for the "Not sent" state. Unsent answers go to
+`approval`. `--question-fail` makes every send of answers fail, for the "Not sent" state. `--question-slow`
+times it as T3 does: the question's item comes 2.5 s after the request (it comes on the chat's own stream, so in
+T3 it can come late, for example after a switch to the chat), and the chat stops waiting 1 s after the answers
+went. The card must take the keys when its item comes, and keep its answers until the chat stops waiting. Unsent answers go to
 `$TMPDIR/t3notch-question-check/answers.json`, so a relaunch with the same kind shows them again; delete the
 folder to start clean. Quit the copy after each check. The fake chat has two quiet chats beside it, so the chat lists have rows.
 
