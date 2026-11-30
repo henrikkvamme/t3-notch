@@ -1,0 +1,302 @@
+{
+  "chats": [
+    {
+      "key": "checkout",
+      "title": "Fix checkout total rounding",
+      "project": "shop-web",
+      "branch": "fix/checkout-rounding",
+      "openedMinutesAgo": 35,
+      "activeMinutesAgo": 30
+    },
+    {
+      "key": "darkmode",
+      "title": "Dark mode for settings",
+      "project": "shop-web",
+      "branch": "feat/dark-mode",
+      "openedMinutesAgo": 80,
+      "activeMinutesAgo": 75,
+      "status": "Working"
+    },
+    {
+      "key": "loginflake",
+      "title": "Flaky login test in CI",
+      "project": "shop-api",
+      "branch": "fix/login-flake",
+      "openedMinutesAgo": 140,
+      "activeMinutesAgo": 120
+    },
+    {
+      "key": "pagination",
+      "title": "Orders endpoint pagination",
+      "project": "shop-api",
+      "branch": "orders-pagination",
+      "openedMinutesAgo": 200,
+      "activeMinutesAgo": 190
+    },
+    {
+      "key": "onboarding",
+      "title": "iOS onboarding screens",
+      "project": "shop-ios",
+      "branch": "feat/onboarding",
+      "openedMinutesAgo": 300,
+      "activeMinutesAgo": 280,
+      "status": "Awaiting Input"
+    },
+    {
+      "key": "p95alert",
+      "title": "Alert on checkout p95 latency",
+      "project": "infra",
+      "branch": "alerts-p95",
+      "openedMinutesAgo": 1500,
+      "activeMinutesAgo": 1400
+    },
+    {
+      "key": "invoices",
+      "title": "Invoice due date migration",
+      "project": "shop-api",
+      "branch": "invoice-due-date",
+      "openedMinutesAgo": 50,
+      "activeMinutesAgo": 45
+    },
+    {
+      "key": "hero",
+      "title": "Landing page hero copy",
+      "project": "marketing-site",
+      "branch": "hero-copy",
+      "openedMinutesAgo": 2900,
+      "activeMinutesAgo": 2880
+    },
+    {
+      "key": "tomlconfig",
+      "title": "Parse config from TOML",
+      "project": "devtool-cli",
+      "branch": "config-toml",
+      "openedMinutesAgo": 600,
+      "activeMinutesAgo": 590
+    },
+    {
+      "key": "webhooks",
+      "title": "Retry Stripe webhooks",
+      "project": "shop-api",
+      "branch": "stripe-webhooks",
+      "openedMinutesAgo": 4300,
+      "activeMinutesAgo": 4300
+    },
+    {
+      "key": "docsidebar",
+      "title": "API reference sidebar",
+      "project": "docs",
+      "branch": "api-sidebar",
+      "openedMinutesAgo": 900,
+      "activeMinutesAgo": 880
+    },
+    {
+      "key": "ingresstls",
+      "title": "Ingress TLS for shop-web",
+      "project": "infra",
+      "branch": "ingress-tls",
+      "openedMinutesAgo": 7000,
+      "activeMinutesAgo": 6900
+    }
+  ],
+  "cases": [
+    {
+      "name": "checkout, last right",
+      "image": "shots/checkout.png",
+      "comment": "total should be 17.99",
+      "app": "Arc",
+      "window": "Checkout – Shop",
+      "host": "localhost:3000",
+      "lastOpened": "checkout",
+      "expect": "checkout"
+    },
+    {
+      "name": "checkout, last wrong",
+      "image": "shots/checkout.png",
+      "app": "Arc",
+      "window": "Checkout – Shop",
+      "host": "localhost:3000",
+      "lastOpened": "hero",
+      "expect": "checkout"
+    },
+    {
+      "name": "cargo, last right",
+      "image": "shots/cargo.png",
+      "app": "Ghostty",
+      "window": "devtool-cli — zsh",
+      "lastOpened": "tomlconfig",
+      "expect": "tomlconfig"
+    },
+    {
+      "name": "cargo, last wrong",
+      "image": "shots/cargo.png",
+      "app": "Ghostty",
+      "window": "devtool-cli — zsh",
+      "lastOpened": "darkmode",
+      "expect": "tomlconfig"
+    },
+    {
+      "name": "grafana, last wrong",
+      "image": "shots/grafana.png",
+      "comment": "this should have fired",
+      "app": "Arc",
+      "window": "checkout-api latency - Grafana",
+      "host": "grafana.internal",
+      "lastOpened": "loginflake",
+      "expect": "p95alert"
+    },
+    {
+      "name": "ci log, last right",
+      "image": "shots/ci.png",
+      "app": "Arc",
+      "window": "CI · acme/shop-api",
+      "host": "github.com",
+      "lastOpened": "loginflake",
+      "expect": "loginflake"
+    },
+    {
+      "name": "ci log, last wrong",
+      "image": "shots/ci.png",
+      "comment": "fails again",
+      "app": "Arc",
+      "window": "CI · acme/shop-api",
+      "host": "github.com",
+      "lastOpened": "pagination",
+      "expect": "loginflake"
+    },
+    {
+      "name": "ios, last right",
+      "image": "shots/ios.png",
+      "comment": "button is cut off on the SE",
+      "app": "Simulator",
+      "window": "iPhone SE (3rd generation)",
+      "lastOpened": "onboarding",
+      "expect": "onboarding"
+    },
+    {
+      "name": "ios, last wrong",
+      "image": "shots/ios.png",
+      "app": "Simulator",
+      "window": "iPhone SE (3rd generation)",
+      "lastOpened": "darkmode",
+      "expect": "onboarding"
+    },
+    {
+      "name": "settings, last wrong",
+      "image": "shots/settings.png",
+      "comment": "toggle does nothing",
+      "app": "Arc",
+      "window": "Settings – Shop",
+      "host": "localhost:3000",
+      "lastOpened": "checkout",
+      "expect": "darkmode"
+    },
+    {
+      "name": "orders json, last wrong",
+      "image": "shots/orders.png",
+      "comment": "page 2 repeats page 1",
+      "app": "Arc",
+      "window": "localhost:8080",
+      "host": "localhost:8080",
+      "lastOpened": "invoices",
+      "expect": "pagination"
+    },
+    {
+      "name": "stripe, last right",
+      "image": "shots/stripe.png",
+      "app": "Arc",
+      "window": "Webhooks – Stripe",
+      "host": "dashboard.stripe.com",
+      "lastOpened": "webhooks",
+      "expect": "webhooks"
+    },
+    {
+      "name": "hero, last wrong",
+      "image": "shots/hero.png",
+      "comment": "shorter headline please",
+      "app": "Arc",
+      "window": "Shop – Sell anywhere",
+      "host": "shop.example.com",
+      "lastOpened": "docsidebar",
+      "expect": "hero"
+    },
+    {
+      "name": "docs, last right",
+      "image": "shots/docs.png",
+      "app": "Arc",
+      "window": "List orders · Docs",
+      "host": "localhost:4321",
+      "lastOpened": "docsidebar",
+      "expect": "docsidebar"
+    },
+    {
+      "name": "chat msg, no context",
+      "image": "shots/chat.png",
+      "app": "Slack",
+      "window": "general - Acme",
+      "lastOpened": "ingresstls",
+      "expect": "ingresstls"
+    },
+    {
+      "name": "kubectl, last wrong",
+      "image": "shots/kubectl.png",
+      "app": "Ghostty",
+      "window": "infra — zsh",
+      "lastOpened": "p95alert",
+      "expect": "ingresstls"
+    },
+    {
+      "name": "migration, last wrong",
+      "image": "shots/migration.png",
+      "app": "Ghostty",
+      "window": "shop-api — zsh",
+      "lastOpened": "pagination",
+      "expect": "invoices"
+    },
+    {
+      "name": "settings, no comment",
+      "image": "shots/settings.png",
+      "app": "Arc",
+      "window": "Settings – Shop",
+      "host": "localhost:3000",
+      "lastOpened": "darkmode",
+      "expect": "darkmode"
+    },
+    {
+      "name": "home page, ambiguous",
+      "image": "shots/home.png",
+      "app": "Arc",
+      "window": "Shop",
+      "host": "localhost:3000",
+      "lastOpened": "darkmode",
+      "expect": "darkmode"
+    },
+    {
+      "name": "home page + comment",
+      "image": "shots/home.png",
+      "comment": "prices look odd here",
+      "app": "Arc",
+      "window": "Shop",
+      "host": "localhost:3000",
+      "lastOpened": "darkmode",
+      "expect": "checkout"
+    },
+    {
+      "name": "readme, no context",
+      "image": "shots/readme.png",
+      "app": "Code",
+      "window": "README.md — notes",
+      "lastOpened": "webhooks",
+      "expect": "webhooks"
+    },
+    {
+      "name": "chat msg, last recent",
+      "image": "shots/chat.png",
+      "comment": "can you check this",
+      "app": "Slack",
+      "window": "general - Acme",
+      "lastOpened": "checkout",
+      "expect": "checkout"
+    }
+  ]
+}

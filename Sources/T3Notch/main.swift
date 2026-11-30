@@ -209,6 +209,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-dots"), CommandLine.ar
     exit(0)
 }
 
+// `--route-check <cases.json>` runs routing against fake chats and quits (see RouteCheck.swift).
+RouteCheck.runIfAsked()
+
 if CommandLine.arguments.contains("--demo") { Store.demo = true }
 // `--question [kind]` shows a fake question card and sends nothing (see QuestionCheck.swift).
 QuestionCheck.parseArguments()
