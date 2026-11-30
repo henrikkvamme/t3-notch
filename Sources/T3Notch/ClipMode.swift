@@ -118,9 +118,12 @@ final class ClipController {
         let onEnd: (SelectEnd) -> Void
         /// A scroll changed the level while ⌃⌥ was held. The welcome tour follows it.
         var onScroll: () -> Void = {}
-        /// A click picked this: its picture, and where it is on the screens (top-left origin).
-        /// It comes at once; the end of select mode brings the clip a moment later.
-        var onPick: (NSImage, CGRect) -> Void = { _, _ in }
+        /// ⏎ took this: its picture, where it is on the screens (top-left origin), and the
+        /// comment. It comes at once; the end of select mode brings the clip a moment later.
+        var onPick: (NSImage, CGRect, String) -> Void = { _, _, _ in }
+        /// The picture of the selection was taken (after the click, a drag or a new pick), with
+        /// the app, the window title and the page host when known. Routing asks its model then.
+        var onCapture: (CGImage, _ app: String?, _ window: String?, _ host: String?) -> Void = { _, _, _, _ in }
     }
 
     enum SelectEnd {
@@ -646,7 +649,7 @@ final class ClipController {
             self.state.frozen = frozen
             self.captured = true
             self.takeOver()
-            if let steer = self.sendWhenFrozen { self.send(steer: steer) }
+            if let steer = self.sendWhenFrozen { self.send(steer: steer) } else { self.reportCapture() }
         }
         // A slow capture must not keep the comment field waiting.
         Task { [weak self] in
@@ -856,7 +859,33 @@ final class ClipController {
             guard let self, !self.finished else { return }
             if !frozen.isEmpty { self.state.frozen = frozen }
             self.captured = true
-            if let steer = self.sendWhenFrozen { self.send(steer: steer) }
+            if let steer = self.sendWhenFrozen { self.send(steer: steer) } else { self.reportCapture() }
+        }
+    }
+
+    /// Hands the new picture to `Select.onCapture`, with what is quickly known of where it is.
+    /// The page's address is read off the main thread: the app may not answer.
+    private func reportCapture() {
+        guard select != nil, !finished, let rect = state.selection, let image = state.cropImage(rect) else { return }
+        let p = state.probe
+        let inWindow = p.pid != 0 && !p.window.isNull && p.window.contains(CGPoint(x: rect.midX, y: rect.midY))
+        let app = inWindow ? NSRunningApplication(processIdentifier: p.pid)?.localizedName : nil
+        let window = inWindow ? PickReader.windowTitle(p.windowID) : nil
+        let web = inWindow ? p.webAreaElement.map(AXRef.init) : nil
+        let picture = SendableImage(image)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let host = web.flatMap { ref -> String? in
+                AXUIElementSetMessagingTimeout(ref.element, 0.2)
+                guard let raw = PickReader.urlValue(ref.element, kAXURLAttribute), let url = URL(string: raw),
+                      let host = url.host else { return nil }
+                return url.port.map { "\(host):\($0)" } ?? host
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.finished else { return }
+                    self.select?.onCapture(picture.image, app, window, host)
+                }
+            }
         }
     }
 
@@ -894,7 +923,7 @@ final class ClipController {
             state.clips = [clip]
             readContext(of: clip.id, rect: rect)
             sending = steer
-            select?.onPick(clip.thumbnail, rect)
+            select?.onPick(clip.thumbnail, rect, state.comment.trimmingCharacters(in: .whitespacesAndNewlines))
         } else {
             Permission.screenCaptureFailed()
             unsent = true
@@ -1160,6 +1189,17 @@ final class ClipState {
 
     /// Crops a global rect out of the frozen frame of the screen it is mostly on.
     func crop(_ rect: CGRect) -> Clip? {
+        guard let (cropped, r) = cropped(rect),
+              let png = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]),
+              png.count <= 10 * 1024 * 1024 else { return nil }
+        let thumb = NSImage(cgImage: cropped, size: NSSize(width: r.width, height: r.height))
+        return Clip(png: png, thumbnail: thumb)
+    }
+
+    /// The selection's pixels from the frozen screens, without making a PNG.
+    func cropImage(_ rect: CGRect) -> CGImage? { cropped(rect)?.0 }
+
+    private func cropped(_ rect: CGRect) -> (CGImage, CGRect)? {
         guard let f = frozen.max(by: { area($0.rect.intersection(rect)) < area($1.rect.intersection(rect)) }),
               let image = f.image else { return nil }
         let r = rect.intersection(f.rect)
@@ -1167,11 +1207,7 @@ final class ClipState {
         let scale = CGFloat(image.width) / f.rect.width
         let px = CGRect(x: (r.minX - f.rect.minX) * scale, y: (r.minY - f.rect.minY) * scale,
                         width: r.width * scale, height: r.height * scale).integral
-        guard let cropped = image.cropping(to: px),
-              let png = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]),
-              png.count <= 10 * 1024 * 1024 else { return nil }
-        let thumb = NSImage(cgImage: cropped, size: NSSize(width: r.width, height: r.height))
-        return Clip(png: png, thumbnail: thumb)
+        return image.cropping(to: px).map { ($0, r) }
     }
 
     private func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }

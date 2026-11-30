@@ -168,6 +168,7 @@ final class PanelController {
         store.holdsTarget = { [weak self] in
             guard let self else { return false }
             return !self.ui.draft.isEmpty || !self.ui.clips.isEmpty || self.clipper != nil || self.ui.sending > 0
+                || self.landingRoute != nil
         }
         // A scroll on a peek asks for more than it shows. The small peek is one chat's row, so
         // it opens the list of chats around that row. The full peek opens with the history.
@@ -1532,16 +1533,29 @@ final class PanelController {
             return
         }
         store.focusLastOpened()
+        // Routing asks a decision model for the chat, unless the draft that would get the
+        // selection already holds one: the next selection goes with it.
+        route?.cancel()
+        route = inTour || !ui.clips.isEmpty || landingRoute != nil ? nil : RouteSession(store: store)
         let islandHadKeys = panel.isKeyWindow
         var select = ClipController.Select(
             title: { [weak self] in self?.store.targetTitle },
             target: { [weak self] in self?.store.targetThreadId },
-            cycle: { [weak self] step in self?.store.cycleTarget(step) },
+            cycle: { [weak self] step in
+                self?.route?.chooseManually() // a chat chosen by hand is not routed
+                self?.store.cycleTarget(step)
+            },
             store: store,
-            choose: { [weak self] id in self?.store.focusedThreadId = id },
+            choose: { [weak self] id in
+                self?.route?.chooseManually()
+                self?.store.focusedThreadId = id
+            },
             onEnd: { [weak self] end in self?.selectEnded(end, islandHadKeys: islandHadKeys, inTour: inTour) })
         if inTour { select.onScroll = { [weak self] in self?.onboardingSelectScrolled() } }
-        select.onPick = { [weak self] image, rect in self?.land(image, from: rect) }
+        select.onPick = { [weak self] image, rect, comment in self?.picked(image, rect, comment) }
+        select.onCapture = { [weak self] image, app, window, host in
+            self?.route?.capture(image, app: app, window: window, host: host)
+        }
         clipper = ClipController.startSelecting(select)
         if inTour { onboardingSelectHeld(started: clipper != nil) }
     }
@@ -1554,8 +1568,38 @@ final class PanelController {
         clipper?.latch()
     }
 
+    /// The selection's routing, from the hold until ⏎.
+    private var route: RouteSession?
+    /// ⏎ was pressed and routing decides where the selection lands; the landing waits for it.
+    private var landingRoute: Task<Void, Never>?
+    /// Routing moved the selection away from this chat (the last opened one).
+    private var routedFrom: String?
+
+    /// ⏎ in the comment card. With routing, the selection waits for the verdict (at most
+    /// `Routing.deadline`), and the island goes to the chat it names before the picture flies.
+    private func picked(_ image: NSImage, _ rect: CGRect, _ comment: String) {
+        guard let route, !route.manual else {
+            self.route = nil
+            land(image, from: rect)
+            return
+        }
+        self.route = nil
+        let verdict = route.verdict(comment: comment)
+        let from = route.lastOpened
+        landingRoute = Task { [weak self] in
+            let to = await verdict.value
+            guard let self else { return }
+            if let to, self.store.targetThreadId == from, self.store.threads[to] != nil {
+                self.routedFrom = from
+                withAnimation(Motion.content) { self.store.focusedThreadId = to }
+            }
+            self.land(image, from: rect)
+        }
+    }
+
     private func selectEnded(_ end: ClipController.SelectEnd, islandHadKeys: Bool, inTour: Bool) {
         clipper = nil
+        if case .send = end {} else { route?.cancel(); route = nil }
         // The tour moves on after a click, and asks again after a hold without one.
         defer { if inTour { onboardingSelectEnded(clicked: !end.isRelease) } }
         switch end {
@@ -1583,14 +1627,30 @@ final class PanelController {
             // The comment stays with its selection: a click on the chip shows and edits it.
             var clip = clip
             clip.comment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-            withAnimation(Motion.snappy) { ui.landing = false; ui.clips.append(clip) }
-            if ui.mode != .expanded { expand() } else { panel.makeKey(); focusTextField() }
-            // Select mode hands the keyboard back to the app you were in, and that can land
-            // after the island took it. The selection is in the island's field: ⏎ must send it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                guard let self, self.clipper == nil, self.ui.mode == .expanded, !self.panel.isKeyWindow else { return }
-                self.panel.makeKey()
-                self.focusTextField()
+            let arrive = { [weak self] in
+                guard let self else { return }
+                self.landingRoute = nil
+                let before = self.liveDraft
+                withAnimation(Motion.snappy) { self.ui.landing = false; self.ui.clips.append(clip) }
+                // Routing sent it away from the last opened chat: one click or ⌘Z sends it back.
+                if let from = self.routedFrom, let dest = self.draftOwner, dest != from {
+                    self.noteMove(origin: from, dest: dest, moved: ChatDraft(clips: [clip]), destBefore: before)
+                }
+                self.routedFrom = nil
+                if self.ui.mode != .expanded { self.expand() } else { self.panel.makeKey(); self.focusTextField() }
+                // Select mode hands the keyboard back to the app you were in, and that can land
+                // after the island took it. The selection is in the island's field: ⏎ must send it.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    guard let self, self.clipper == nil, self.ui.mode == .expanded, !self.panel.isKeyWindow else { return }
+                    self.panel.makeKey()
+                    self.focusTextField()
+                }
+            }
+            // The landing waits for routing's verdict; without routing it comes at once.
+            if let waiting = landingRoute {
+                Task { await waiting.value; arrive() }
+            } else {
+                arrive()
             }
             onSelectEnded?()
             return

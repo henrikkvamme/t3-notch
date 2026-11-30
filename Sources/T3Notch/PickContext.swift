@@ -184,7 +184,7 @@ enum PickReader {
         return ctx
     }
 
-    private static func windowTitle(_ id: CGWindowID?) -> String? {
+    static func windowTitle(_ id: CGWindowID?) -> String? {
         guard let id, let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] else { return nil }
         return (info.first?[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
