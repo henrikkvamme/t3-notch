@@ -135,7 +135,10 @@ making T3 Notch the active app. ⏎ sends nothing: the picture flies to its slot
 and one T3 composer `element` record (`PickContext.elementRecord`).
 
 To test it, run `T3Notch --select --select-dry`. `--select` shows select mode 1.5 s after launch, as if the keys
-were held. `--select-dry` makes ⏎ put the selection and the comment in the island and send nothing. A test copy
+were held. `--select-dry` makes ⏎ put the selection and the comment in the island and send nothing, and saves the
+picture to `$TMPDIR/t3notch-select-check/last.png`, so a check can look at it. The island is in the picture
+when the selection touches the island's frame (a click in it or a drag over it), and left out otherwise;
+the select overlays and the comment card never are. A test copy
 started with `open` has its own permissions; one started from a shell uses the shell's.
 
 ## Checking the question card

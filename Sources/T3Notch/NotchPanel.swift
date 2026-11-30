@@ -1375,6 +1375,12 @@ final class PanelController {
                 element=\(clip.context?.element?.role ?? "none", privacy: .public) \
                 page=\(clip.context?.page != nil, privacy: .public) comment=\(comment.count, privacy: .public)
                 """)
+            // `--select-dry` keeps the picture, so a check can look at what was captured.
+            if selectSendsNothing {
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("t3notch-select-check")
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? clip.png.write(to: dir.appendingPathComponent("last.png"))
+            }
             // The selection is context for the chat: it sits in the island as a chip, and the
             // island's input has the keyboard. `land` opened the island when the click came.
             _ = (steer, to)

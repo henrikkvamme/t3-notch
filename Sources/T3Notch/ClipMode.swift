@@ -352,7 +352,8 @@ final class ClipController {
     /// releasing keeps clipping, so the next release without ⇧ brings them all back.
     private func add(_ rect: CGRect, keepOpen: Bool = false) {
         if select != nil {
-            if state.phase == .annotate { selectRegion(rect) }
+            // A drag after the click: a new picture, as a click there takes one.
+            if state.phase == .annotate { selectRegion(rect); refreeze() }
             return
         }
         guard rect.width >= 4, rect.height >= 4, let clip = state.crop(rect) else { return }
@@ -632,7 +633,7 @@ final class ClipController {
         state.frozenWindows = Self.windowFrames()
         if region { selectRegion(rect) }
         withAnimation(Motion.content) { state.phase = .annotate }
-        let island = state.probe.pid == ProcessInfo.processInfo.processIdentifier
+        let island = Self.islandInPicture(rect)
         // Capture before the overlays take the pointer and the keyboard. Until then the app
         // keeps what its hover and focus show (a tooltip, an open menu), so the picture has it.
         Task { [weak self, shareable] in
@@ -845,7 +846,7 @@ final class ClipController {
     /// now, so it shows what you picked. The overlays are not in it.
     private func refreeze() {
         captured = false
-        let island = state.probe.pid == ProcessInfo.processInfo.processIdentifier
+        let island = Self.islandInPicture(state.selection)
         Task { [weak self, shareable] in
             let frozen = await ScreenCapture.screens(await shareable?.value, island: island)
             guard let self, !self.finished else { return }
@@ -853,6 +854,14 @@ final class ClipController {
             self.captured = true
             if let steer = self.sendWhenFrozen { self.send(steer: steer) }
         }
+    }
+
+    /// The island is in the picture when the selection touches it, by a click in it or a drag
+    /// over it: you saw it there. Decided by place, not by the probe, which answers a drag only
+    /// after the capture has started.
+    private static func islandInPicture(_ selection: CGRect?) -> Bool {
+        guard let selection, let island = IslandWindow.current else { return false }
+        return island.rect.intersects(selection)
     }
 
     /// A dragged rectangle is the selection. It has no element, so look up its window for the
