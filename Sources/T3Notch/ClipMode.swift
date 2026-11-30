@@ -74,6 +74,8 @@ final class ClipController {
     private var captured = false
     /// Typed between the click and the comment field's focus.
     private var earlyKeys = ""
+    /// The chat list's shortcut came in that time: the list opens with the card.
+    private var chatsWhenReady = false
     /// Another app took the keyboard with a comment written: the selection is kept.
     private var kept = false
     /// ⏎ was pressed: the selection goes to the chat (true steers).
@@ -105,6 +107,10 @@ final class ClipController {
         let target: () -> String?
         /// ⇥ and ⇧⇥: the next or previous chat.
         let cycle: (Int) -> Void
+        /// The chat list: its rows, and a pick from it (by chat id), which changes the chat as
+        /// `cycle` does.
+        let store: Store
+        let choose: (String) -> Void
         let onEnd: (SelectEnd) -> Void
         /// A scroll changed the level while ⌃⌥ was held. The welcome tour follows it.
         var onScroll: () -> Void = {}
@@ -462,6 +468,9 @@ final class ClipController {
         tap.onMissedEvents = { [weak self] in self?.missedEvents() }
         state.phase = .hover
         state.destination = select?.title() ?? ""
+        state.store = select?.store
+        state.onChats = { [weak self] open in self?.setChats(open) }
+        state.onChatPicked = { [weak self] i in self?.pickChat(i) }
         showOverlays(takesMouse: false)
         if Permission.screenRecording.isGranted { shareable = Task { await ScreenCapture.content() } }
         // Text selected in the app in front is the highlight while the pointer is on it. Read
@@ -540,6 +549,10 @@ final class ClipController {
                 // In the mode that stays, Esc leaves it. Every other key is the app's.
                 guard isLatched, event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) else { return false }
                 unlatch()
+                return true
+            }
+            if let e = NSEvent(cgEvent: event), Settings.showChatsKey.matches(e) {
+                chatsWhenReady.toggle()
                 return true
             }
             if !event.flags.contains(.maskCommand), !event.flags.contains(.maskControl),
@@ -654,9 +667,12 @@ final class ClipController {
         } as Any)
         // A scroll still changes the level while ⌃⌥ is held, as before the click.
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            let held = e.modifierFlags.isSuperset(of: [.control, .option])
+            // Without ⌃⌥ held, the open chat list scrolls.
+            let listScrolls = MainActor.assumeIsolated { self?.state.chatsOpen == true && !held }
+            if listScrolls { return e }
             MainActor.assumeIsolated {
-                guard let self, self.isLatched || e.modifierFlags.isSuperset(of: [.control, .option]),
-                      self.state.region == nil else { return }
+                guard let self, self.isLatched || held, self.state.region == nil else { return }
                 if self.state.preset != nil { _ = self.leavePreset() } else { self.state.scroll(e) }
             }
             return nil
@@ -674,6 +690,10 @@ final class ClipController {
             }
         }
         focusComment()
+        if chatsWhenReady {
+            chatsWhenReady = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.setChats(true) }
+        }
     }
 
     /// Going to another app is not a wish to delete what you wrote: the selection and its
@@ -717,6 +737,11 @@ final class ClipController {
         let mods = e.modifierFlags.intersection([.command, .shift, .control, .option])
         // ⌃ alone, or with ⌥ still held from the click.
         let control = mods == .control || mods == [.control, .option]
+        if Settings.showChatsKey.matches(e) {
+            setChats(!state.chatsOpen)
+            return true
+        }
+        if state.chatsOpen { return chatsKey(e, mods: mods, control: control) }
         switch Int(e.keyCode) {
         case kVK_Escape:
             finish()
@@ -739,6 +764,63 @@ final class ClipController {
         default: return false
         }
         return true
+    }
+
+    /// Keys while the chat list is open, as in the island's list. The others type in its search.
+    private func chatsKey(_ e: NSEvent, mods: NSEvent.ModifierFlags, control: Bool) -> Bool {
+        switch Int(e.keyCode) {
+        case kVK_Escape: setChats(false) // back to the comment; the card stays
+        case kVK_Return, kVK_ANSI_KeypadEnter: pickChat(state.picker.index)
+        case kVK_DownArrow where mods.isEmpty: state.picker.move(by: 1)
+        case kVK_UpArrow where mods.isEmpty: state.picker.move(by: -1)
+        case kVK_ANSI_J where control, kVK_ANSI_N where control: state.picker.move(by: 1)
+        case kVK_ANSI_K where control, kVK_ANSI_P where control: state.picker.move(by: -1)
+        case kVK_Tab: break
+        default: return false
+        }
+        return true
+    }
+
+    /// Opens or closes the chat list beside the comment card. It opens on the chat the
+    /// selection goes to now. Once ⏎ was pressed the chat is set, so it does not open.
+    private func setChats(_ open: Bool) {
+        guard state.phase == .annotate, !finished, select != nil, state.chatsOpen != open else { return }
+        if open, sendWhenFrozen != nil { return }
+        withAnimation(Motion.content) {
+            state.chatsOpen = open
+            state.picker.reset(to: select?.store.targetRow ?? 0)
+        }
+        focusCardField(search: open)
+    }
+
+    /// A chat picked in the card's list: the selection goes there, and the comment has the
+    /// keys again.
+    private func pickChat(_ i: Int) {
+        guard let select, sendWhenFrozen == nil else { return }
+        let rows = select.store.pickerRows(query: state.picker.query)
+        guard rows.indices.contains(i), let id = rows[i]["key"].string else { return }
+        select.choose(id)
+        state.destination = select.title() ?? ""
+        setChats(false)
+    }
+
+    /// Gives the keyboard to the comment field or to the list's search field, once SwiftUI
+    /// has them on screen.
+    private func focusCardField(search: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, !self.finished, let host = self.keyPanel, host.isKeyWindow,
+                  let fields = host.contentView?.editableTexts, !fields.isEmpty else { return }
+            // In window coordinates a higher field has a larger y.
+            let byHeight = fields.sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
+            // While the list fades out its search field is still there: tell them apart by place.
+            var field = byHeight[0]
+            if byHeight.count > 1 {
+                let upper = byHeight[0], lower = byHeight[byHeight.count - 1]
+                field = search == self.state.chatsAbove ? upper : lower
+            }
+            guard host.makeFirstResponder(field), let editor = host.firstResponder as? NSTextView else { return }
+            editor.selectedRange = NSRange(location: editor.string.utf16.count, length: 0)
+        }
     }
 
     /// A click outside the comment field moves the selection to what is under the pointer.
@@ -879,6 +961,15 @@ final class ClipState {
     var clips: [Clip] = []
     /// Select mode: the title of the chat the comment goes to ("" for none).
     var destination = ""
+    /// Select mode: the chat list is open beside the comment card.
+    var chatsOpen = false
+    /// That list's search and highlight, and where its rows come from.
+    let picker = PickerState()
+    @ObservationIgnored var store: Store?
+    /// The list shows above the card (no room below it), so its search field is the upper one.
+    @ObservationIgnored var chatsAbove = false
+    @ObservationIgnored var onChats: ((Bool) -> Void)?
+    @ObservationIgnored var onChatPicked: ((Int) -> Void)?
     /// Select mode: text selected in the app in front, shown as the highlight while the
     /// pointer is on it.
     var preset: ProbeResult?
@@ -1593,11 +1684,19 @@ private struct ClipOverlayView: View {
                     .offset(x: card.minX, y: card.minY)
                     .onAppear(perform: onCommentShown)
                     .transition(.opacity.combined(with: .scale(0.96)))
+                // The chat list hangs under the card, or over it with no room below. The card
+                // itself does not move.
+                if state.chatsOpen, let store = state.store, let list = chatsFrame(card: card) {
+                    CardChats(store: store, state: state)
+                        .offset(x: list.minX, y: list.minY)
+                        .transition(.opacity.combined(with: .scale(0.97, anchor: list.minY < card.minY ? .bottom : .top)))
+                }
             }
         }
         .frame(width: screenRect.width, height: screenRect.height, alignment: .topLeading)
         .animation(Motion.select, value: state.highlight)
         .animation(Motion.select, value: state.selection) // the comment field moves with it
+        .animation(Motion.content, value: state.chatsOpen)
         .animation(Motion.snappy, value: state.hoveredSaved)
         .animation(selecting ? Motion.hold : Motion.content, value: state.active)
         .animation(Motion.hold, value: state.latched)
@@ -1608,7 +1707,10 @@ private struct ClipOverlayView: View {
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { v in
-                    if pressOnCard == nil { pressOnCard = cardFrame?.insetBy(dx: -4, dy: -4).contains(v.startLocation) ?? false }
+                    if pressOnCard == nil {
+                        let list = state.chatsOpen ? cardFrame.flatMap(chatsFrame) : nil
+                        pressOnCard = [cardFrame, list].contains { $0?.insetBy(dx: -4, dy: -4).contains(v.startLocation) == true }
+                    }
                     guard pressOnCard == false else { return }
                     let start = global(v.startLocation), now = global(v.location)
                     state.pointer = now
@@ -1646,6 +1748,16 @@ private struct ClipOverlayView: View {
         let clear: CGFloat = state.region == nil && Self.labelIsAbove(h) ? 24 : 0
         return CGRect(origin: CommentPlacement.origin(card: cardSize, beside: h, in: screenRect.size, clearAbove: clear),
                       size: cardSize)
+    }
+
+    /// Where the chat list goes beside the card: under it when there is room, else over it.
+    private func chatsFrame(card: CGRect) -> CGRect? {
+        let h = CardChats.height(state.picker), gap: CGFloat = 6
+        // Room for the tallest list decides the side, so filtering never moves it.
+        let below = card.maxY + gap + CardChats.maxHeight <= screenRect.height - CommentPlacement.margin
+        state.chatsAbove = !below
+        let y = below ? card.maxY + gap : max(card.minY - gap - h, CommentPlacement.margin)
+        return CGRect(x: card.minX, y: y, width: card.width, height: h)
     }
 
     private func local(_ r: CGRect) -> CGRect {

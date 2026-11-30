@@ -1,24 +1,65 @@
 import SwiftUI
 
+/// What the chat list needs besides its rows: the search, the highlighted row, and the
+/// pointer. The island has one; select mode's comment card has its own.
+@Observable
+@MainActor
+final class PickerState {
+    var query = ""
+    var index = 0
+    /// How many rows the list shows after filtering, so key navigation stays in range.
+    var count = 0
+    /// Each row's frame, so the highlight can slide between them.
+    var rowFrames: [Int: CGRect] = [:]
+    /// The pointer chose the highlighted row, so the list must not scroll to it.
+    @ObservationIgnored var byPointer = false
+    /// The pointer's place in the list's own area, and how far the list is scrolled.
+    @ObservationIgnored var pointer: CGPoint?
+    @ObservationIgnored var scrollY: CGFloat = 0
+
+    /// Highlights the row under the pointer, so ⏎ opens the chat you point at.
+    func pickUnderPointer() {
+        guard let p = pointer else { return }
+        let y = p.y + scrollY
+        guard let i = rowFrames.first(where: { $0.value.minY <= y && y < $0.value.maxY })?.key,
+              i < count, i != index else { return }
+        byPointer = true
+        index = i
+    }
+
+    /// ⌃J, ⌃K, ↑ and ↓: the highlight moves, and the list scrolls to it.
+    func move(by step: Int) {
+        byPointer = false
+        index = min(max(index + step, 0), max(count - 1, 0)) // the highlight animates itself
+    }
+
+    /// The list opens (or closes) on this row, with no search.
+    func reset(to row: Int) {
+        byPointer = false
+        index = row
+        query = ""
+    }
+}
+
 /// The ⌘K chat list. Split so that moving the selection (spamming ⌃J/⌃K or arrows) only
 /// redraws `PickerHighlight`: the rows never read the selected index, and the list is
 /// cached in the store, so a keypress costs one rectangle move.
 struct ChatPicker: View {
     let store: Store
-    @Bindable var ui: OverlayUIState
+    @Bindable var ui: PickerState
     let glass: Namespace.ID
     let onPick: (Int) -> Void
 
     var body: some View {
-        let rows = store.pickerRows(query: ui.pickerQuery)
+        let rows = store.pickerRows(query: ui.query)
         VStack(alignment: .leading, spacing: 10) { // room between the search field and the list
-            TextField("", text: $ui.pickerQuery)
+            TextField("", text: $ui.query)
                 .textFieldStyle(.plain).font(.system(size: 14))
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
                 .glassEffectID("field", in: glass)
-                .onSubmit { onPick(ui.pickerIndex) }
-                .onChange(of: ui.pickerQuery) { ui.pickerIndex = 0 }
+                .onSubmit { onPick(ui.index) }
+                .onChange(of: ui.query) { ui.index = 0 }
             ScrollViewReader { proxy in
                 ScrollView {
                     ZStack(alignment: .topLeading) {
@@ -35,23 +76,23 @@ struct ChatPicker: View {
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let p):
-                        ui.pickerPointer = p
+                        ui.pointer = p
                         ui.pickUnderPointer()
                     case .ended:
-                        ui.pickerPointer = nil
+                        ui.pointer = nil
                     }
                 }
                 .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in
-                    ui.pickerScrollY = y
-                    if ui.pickerByPointer { ui.pickUnderPointer() }
+                    ui.scrollY = y
+                    if ui.byPointer { ui.pickUnderPointer() }
                 }
                 .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { ui.pickerByPointer = true }
+                    if phase == .interacting { ui.byPointer = true }
                 }
             }
         }
-        .animation(Motion.content, value: ui.pickerQuery)
-        .onChange(of: rows.count, initial: true) { _, n in ui.pickerCount = n }
+        .animation(Motion.content, value: ui.query)
+        .onChange(of: rows.count, initial: true) { _, n in ui.count = n }
     }
 }
 
@@ -59,7 +100,7 @@ struct ChatPicker: View {
 private struct PickerRows: View {
     let rows: [JSON]
     let projects: [String: JSON]
-    let ui: OverlayUIState
+    let ui: PickerState
     let onPick: (Int) -> Void
 
     var body: some View {
@@ -70,7 +111,7 @@ private struct PickerRows: View {
                     .contentShape(Rectangle())
                     .onTapGesture { onPick(i) }
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("pickerRows")) }) { frame in
-                        if ui.pickerRowFrames[i] != frame { ui.pickerRowFrames[i] = frame }
+                        if ui.rowFrames[i] != frame { ui.rowFrames[i] = frame }
                     }
                     .id(i)
                     .transition(.blurReplace)
@@ -81,12 +122,12 @@ private struct PickerRows: View {
 
 /// The one highlight that slides to the selected row, and keeps that row in view.
 private struct PickerHighlight: View {
-    let ui: OverlayUIState
+    let ui: PickerState
     let proxy: ScrollViewProxy
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let f = ui.pickerRowFrames[ui.pickerIndex] {
+            if let f = ui.rowFrames[ui.index] {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(.white.opacity(0.12))
                     // As wide as the list, whatever width the row had when it was measured.
@@ -97,6 +138,6 @@ private struct PickerHighlight: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(false)
-        .onChange(of: ui.pickerIndex) { _, i in if !ui.pickerByPointer { proxy.scrollTo(i) } }
+        .onChange(of: ui.index) { _, i in if !ui.byPointer { proxy.scrollTo(i) } }
     }
 }

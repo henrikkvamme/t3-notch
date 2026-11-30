@@ -739,6 +739,11 @@ final class Store {
         focusedThreadId = ids[((now + step) % ids.count + ids.count) % ids.count]
     }
 
+    /// The focused chat's row in the chat list, where the list opens, so ⏎ keeps it.
+    var targetRow: Int {
+        min(sidebarThreads.firstIndex { $0["key"].string == targetThreadId } ?? 0, 59)
+    }
+
     /// The focused chat's title, for select mode's destination label.
     var targetTitle: String? {
         targetThreadId.flatMap { threads[$0]?["title"].string }

@@ -57,8 +57,15 @@ final class QuestionCheck {
             "latestVisibleMessage": ["id": "msg-check", "role": "assistant", "updatedAt": .string(now),
                                      "text": "Before I start, a few choices are yours."],
         ]
+        // Two quiet chats beside it, so the chat lists have rows to move between.
+        let others: [JSON] = [("check-docs", "Write the release notes"), ("check-icons", "Redraw the app icon")].map { id, title in
+            .object(["id": .string(id), "title": .string(title), "projectId": "p-check", "providerInstanceId": "claudeAgent",
+                     "lineage": ["parentThreadId": .null], "createdAt": .string(now), "updatedAt": .string(now),
+                     "status": "idle", "activityRunStatus": "idle", "deletedAt": .null, "archivedAt": .null,
+                     "settledAt": .null, "pinnedAt": .null, "branch": .null, "pendingRuntimeRequest": .null])
+        }
         store.demoApply(["kind": "snapshot", "snapshot": [
-            "snapshotSequence": .number(1), "threads": [.object(thread)],
+            "snapshotSequence": .number(1), "threads": .array([.object(thread)] + others),
             "projects": [["id": "p-check", "title": "t3-notch", "workspaceRoot": "/tmp/t3-notch"]],
         ]])
         store.focusedThreadId = Store.key("demo", Self.threadId)

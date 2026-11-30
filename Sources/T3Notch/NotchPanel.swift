@@ -792,7 +792,7 @@ final class PanelController {
         withAnimation(Motion.close) {
             ui.mode = .hidden
             ui.pickerOpen = false
-            ui.pickerQuery = ""
+            ui.picker.query = ""
         }
         ui.peekSticky = false
         ui.sendFailed = false
@@ -1222,9 +1222,7 @@ final class PanelController {
     }
 
     func movePicker(by step: Int) {
-        let last = max(ui.pickerCount - 1, 0)
-        ui.pickerByPointer = false
-        ui.pickerIndex = min(max(ui.pickerIndex + step, 0), last) // the highlight animates itself
+        ui.picker.move(by: step)
     }
 
     /// Scrolls the reply by about four lines per press.
@@ -1343,6 +1341,8 @@ final class PanelController {
             title: { [weak self] in self?.store.targetTitle },
             target: { [weak self] in self?.store.targetThreadId },
             cycle: { [weak self] step in self?.store.cycleTarget(step) },
+            store: store,
+            choose: { [weak self] id in self?.store.focusedThreadId = id },
             onEnd: { [weak self] end in self?.selectEnded(end, islandHadKeys: islandHadKeys, inTour: inTour) })
         if inTour { select.onScroll = { [weak self] in self?.onboardingSelectScrolled() } }
         select.onPick = { [weak self] image, rect in self?.land(image, from: rect) }
@@ -1518,12 +1518,12 @@ final class PanelController {
 
     /// Picks the highlighted chat in the open list (what ⏎ does there).
     func pickHighlighted() {
-        let rows = store.pickerRows(query: ui.pickerQuery)
-        guard rows.indices.contains(ui.pickerIndex) else { return }
+        let rows = store.pickerRows(query: ui.picker.query)
+        guard rows.indices.contains(ui.picker.index) else { return }
         withAnimation(Motion.content) {
-            store.focusedThreadId = rows[ui.pickerIndex]["key"].string
+            store.focusedThreadId = rows[ui.picker.index]["key"].string
             ui.pickerOpen = false
-            ui.pickerQuery = ""
+            ui.picker.query = ""
         }
         focusTextField()
     }
@@ -1532,9 +1532,7 @@ final class PanelController {
         withAnimation(Motion.content) {
             ui.pickerOpen = open
             // Start on the focused chat, so ⏎ keeps it.
-            ui.pickerByPointer = false
-            ui.pickerIndex = min(store.sidebarThreads.firstIndex { $0["key"].string == store.targetThreadId } ?? 0, 59)
-            if !open { ui.pickerQuery = "" }
+            ui.picker.reset(to: store.targetRow)
         }
         focusTextField()
     }

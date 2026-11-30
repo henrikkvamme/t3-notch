@@ -8,29 +8,10 @@ final class OverlayUIState {
     var hasRealNotch = false
     var maxReplyHeight: CGFloat = 360
     var pickerOpen = false
-    var pickerQuery = ""
-    var pickerIndex = 0
+    /// The ⌘K list's search, highlight and pointer.
+    let picker = PickerState()
     /// Where the caret is in the draft's text (UTF-16), so T3's field can show it there too.
     @ObservationIgnored var draftCaret: Int?
-    /// How many rows the picker shows after filtering, so key navigation stays in range.
-    var pickerCount = 0
-    /// Each picker row's frame, so the selection highlight can slide between them.
-    var pickerRowFrames: [Int: CGRect] = [:]
-    /// The pointer chose the highlighted row, so the list must not scroll to it.
-    @ObservationIgnored var pickerByPointer = false
-    /// The pointer's place in the list's own area, and how far the list is scrolled.
-    @ObservationIgnored var pickerPointer: CGPoint?
-    @ObservationIgnored var pickerScrollY: CGFloat = 0
-
-    /// Highlights the row under the pointer, so ⏎ opens the chat you point at.
-    func pickUnderPointer() {
-        guard let p = pickerPointer else { return }
-        let y = p.y + pickerScrollY
-        guard let i = pickerRowFrames.first(where: { $0.value.minY <= y && y < $0.value.maxY })?.key,
-              i < pickerCount, i != pickerIndex else { return }
-        pickerByPointer = true
-        pickerIndex = i
-    }
     var hovering = false
     /// A selection is on its way to the island: its place in the row is kept free.
     var landing = false
@@ -271,7 +252,7 @@ struct OverlayView: View {
     /// Changes inside the open island that should animate its size.
     private var layoutKey: [AnyHashable] {
         [store.connection.hashValue, store.protocolBreak?.reason, store.pendingRequest?.id,
-         store.pendingRequest?.item != nil, store.pendingRequest.flatMap { ui.questionStep[$0.id] }, ui.pickerOpen, ui.pickerQuery, store.lastSendError,
+         store.pendingRequest?.item != nil, store.pendingRequest.flatMap { ui.questionStep[$0.id] }, ui.pickerOpen, ui.picker.query, store.lastSendError,
          store.latestReply?.text.count, store.latestReply?.images.count, store.latestReply?.thinking, store.nowLine != nil, store.targetThreadId, ui.clips.count, ui.missingPermissions.count, ui.editingClip, ui.hoveredClip,
          ui.onboarding, ui.onboardingKeysLit, ui.onboardingTried]
     }
@@ -729,7 +710,7 @@ struct OverlayView: View {
     }
 
     private var picker: some View {
-        ChatPicker(store: store, ui: ui, glass: glass, onPick: pick(index:))
+        ChatPicker(store: store, ui: ui.picker, glass: glass, onPick: pick(index:))
     }
 
     private func protocolBanner(_ b: Store.ProtocolBreak) -> some View {
@@ -752,13 +733,13 @@ struct OverlayView: View {
     // MARK: Helpers
 
     private func pick(index: Int) {
-        let list = store.pickerRows(query: ui.pickerQuery)
+        let list = store.pickerRows(query: ui.picker.query)
         guard list.indices.contains(index) else { return }
         withAnimation(Motion.content) {
             store.focusedThreadId = list[index]["key"].string
             ui.pickerOpen = false
-            ui.pickerQuery = ""
-            ui.pickerIndex = 0
+            ui.picker.query = ""
+            ui.picker.index = 0
         }
         ui.onRequestFocus?()
     }

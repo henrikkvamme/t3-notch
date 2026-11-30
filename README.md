@@ -200,6 +200,7 @@ After the click you can let go of the keys. The screen dims, and the comment fie
 | ⌃K ⌃P / ⌃J ⌃N | Select the parent / the child |
 | ⌃H / ⌃L | Select the previous / the next sibling |
 | ⇥ / ⇧⇥ | Pick the next / the previous chat |
+| ⌘K, or a click on the chat's name | The chat list, under the card: search, ⌃J ⌃K or arrows, ⏎ picks, ⎋ back to the comment |
 | Click, drag, ⌃⌥ scroll | Select something else. The comment stays |
 
 The selection flies into the island, which opens on the chat you last opened in T3 or picked in the island;

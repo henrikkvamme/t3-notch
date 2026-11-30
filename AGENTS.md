@@ -28,7 +28,10 @@ self-update. `make install` quits and replaces only the dev copy.
 - `Sources/T3Notch/ClipMode.swift`: clip mode (⌘P) and select mode (hold ⌃⌥), the element probe, and the
   overlay that draws both.
 - `Sources/T3Notch/SelectTrigger.swift`: reports while ⌃⌥ is held in any app.
-- `Sources/T3Notch/SelectMode.swift`: select mode's event tap, screen capture and comment field.
+- `Sources/T3Notch/SelectMode.swift`: select mode's event tap, screen capture and comment field. The
+  field's chat name (or the chat list's shortcut) opens the island's own `ChatPicker` under it, with its
+  own `PickerState`; a pick sets the target chat, as ⇥ does.
+- `Sources/T3Notch/ChatPicker.swift`: the chat list and `PickerState` (search, highlight, pointer).
 - `Sources/T3Notch/UserInputAnswers.swift`: the answers to a question, built as T3's own client builds them.
   The card (`OverlayView.requestCard`) shows one question at a time; its keys are `handleCardKey` in
   `NotchPanel.swift`. Unsent answers are kept per request in `answers.json` (`AnswerShelf` in
@@ -139,7 +142,7 @@ card goes. Kinds: `text` (text only), `single` (options, one choice), `multi` (a
 required), `three` (three questions of mixed kinds, the default), `long` (a long title and many options) and
 `approval`. `--question-fail` makes every send of answers fail, for the "Not sent" state. Unsent answers go to
 `$TMPDIR/t3notch-question-check/answers.json`, so a relaunch with the same kind shows them again; delete the
-folder to start clean. Quit the copy after each check.
+folder to start clean. Quit the copy after each check. The fake chat has two quiet chats beside it, so the chat lists have rows.
 
 ## Recording the demo
 

@@ -128,12 +128,14 @@ enum ScreenCapture {
 // MARK: - Comment field
 
 /// Select mode's comment field: what you write goes to the chat with the selection. It looks
-/// like a piece of the island, and shows the chat it goes to.
+/// like a piece of the island, and shows the chat it goes to. A click on that chat, or the
+/// chat list's shortcut, opens the island's chat list beside the card to pick another.
 struct CommentCard: View {
     @Bindable var state: ClipState
+    @State private var overChat = false
 
     static let width: CGFloat = 320
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -141,21 +143,63 @@ struct CommentCard: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .lineLimit(1...6)
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.turn.down.right")
-                Text(state.destination.isEmpty ? "No chat" : state.destination).lineLimit(1)
-                    .contentTransition(.opacity)
+            Button { state.onChats?(!state.chatsOpen) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.turn.down.right")
+                    Text(state.destination.isEmpty ? "No chat" : state.destination).lineLimit(1)
+                        .contentTransition(.opacity)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                        .rotationEffect(.degrees(state.chatsOpen ? 180 : 0))
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(overChat || state.chatsOpen ? .primary : .secondary)
+            .onHover { overChat = $0 }
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
             .animation(Motion.snappy, value: state.destination)
+            .animation(Motion.snappy, value: state.chatsOpen)
+            .animation(Motion.snappy, value: overChat)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
         .frame(width: Self.width, alignment: .leading)
-        .background(.black, in: shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
-        .environment(\.colorScheme, .dark)
+        .modifier(CardSurface())
+    }
+}
+
+/// The comment card's black piece of island.
+struct CardSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(.black, in: CommentCard.shape)
+            .overlay(CommentCard.shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+/// The island's chat list, attached to the comment card: the same search, rows and keys.
+/// A pick changes where the selection goes, as ⇥ does.
+struct CardChats: View {
+    let store: Store
+    let state: ClipState
+    @Namespace private var glass
+
+    static let maxHeight: CGFloat = 300
+
+    /// As tall as its rows, up to `maxHeight`: the search field, the gap under it, the rows
+    /// as laid out, and the padding.
+    static func height(_ picker: PickerState) -> CGFloat {
+        let rows = picker.rowFrames.filter { $0.key < picker.count }.map(\.value.maxY).max() ?? 0
+        return min(maxHeight, 8 + 38 + 10 + rows + 8)
+    }
+
+    var body: some View {
+        ChatPicker(store: store, ui: state.picker, glass: glass) { state.onChatPicked?($0) }
+            .padding(8)
+            .frame(width: CommentCard.width, height: Self.height(state.picker), alignment: .top)
+            .modifier(CardSurface())
+            .animation(Motion.content, value: Self.height(state.picker))
     }
 }
 
