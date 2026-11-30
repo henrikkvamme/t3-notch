@@ -57,6 +57,7 @@ struct DraftField: NSViewRepresentable {
         let ui = ui
         // A click on a chip opens its picture and comment, and a second click closes them.
         text.onChipClick = { id in
+            guard ui.clips.first(where: { $0.id == id })?.t3 == nil else { return } // T3's own: no comment
             withAnimation(Motion.content) { ui.editingClip = ui.editingClip == id ? nil : id }
             ui.onRequestFocus?()
         }

@@ -17,9 +17,13 @@ struct Clip: Identifiable, Equatable {
     /// Where its chip sits in the message text (UTF-16 units, the text without chips). Nil
     /// until the message field places it at the caret.
     var offset: Int?
+    /// An attachment in T3's own field, shown here at its place. It has no picture data: T3
+    /// keeps that, so only T3 can send it (see `T3Composer`).
+    var t3: T3Attachment?
 
     /// What the selection is, in a few words, for its chip.
     var label: String {
+        if let t3 { return t3.name }
         guard let c = context else { return "Selection" }
         let name = c.page.flatMap { $0.name ?? $0.hint ?? $0.text } ?? c.element.flatMap { $0.name ?? $0.description }
             ?? c.elementText ?? c.page?.tag ?? c.element?.role ?? "Selection"

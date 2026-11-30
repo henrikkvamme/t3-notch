@@ -672,6 +672,7 @@ struct OverlayView: View {
                         ForEach(ui.clips) { clip in
                             ClipThumb(clip: clip, open: ui.editingClip == clip.id, pointed: ui.hoveredClip == clip.id,
                                       onOpen: {
+                                          guard clip.t3 == nil else { return } // T3's own: no comment
                                           withAnimation(Motion.content) { ui.editingClip = ui.editingClip == clip.id ? nil : clip.id }
                                       },
                                       onRemove: {

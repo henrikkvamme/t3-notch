@@ -40,6 +40,11 @@ self-update. `make install` quits and replaces only the dev copy.
   The card (`OverlayView.requestCard`) shows one question at a time; its keys are `handleCardKey` in
   `NotchPanel.swift`. Unsent answers are kept per request in `answers.json` (`AnswerShelf` in
   `Drafts.swift`) and dropped when the request is answered or gone.
+- `Sources/T3Notch/T3Composer.swift`: T3's message field through Accessibility, for the shared draft
+  (`syncDraft` in `NotchPanel.swift`). A read gives `T3Draft`: the text without the words of T3's chips (the
+  field reads a chip as "name\nsize" lines) and each attachment (`T3Attachment`) at its place. T3's
+  attachments show as `Clip`s with `t3` set and no picture data. While T3's field holds one, the island never
+  writes the field, and ⏎ presses T3's send button (`submit`) in place of a send from the island.
 - `Sources/T3Notch/BuildInfo.swift`: the T3 version and commit the client was last fixed against.
 
 ## The T3 protocol in use

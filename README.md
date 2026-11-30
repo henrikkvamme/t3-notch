@@ -256,9 +256,20 @@ a public API, so a T3 update can break it. When that happens, the island shows *
 button that opens a ready-to-send T3 draft. The draft carries the frame log and the T3 versions, so an agent can
 fix the client. [AGENTS.md](AGENTS.md) documents the protocol and the code.
 
-T3 keeps chat box drafts only inside its own window, so the island's draft is separate from T3's. ⌘O hands the
-island's draft over: the text goes in through T3's `t3code://` link, and clips are pasted in through T3's
+T3 keeps chat box drafts only inside its own window. With **Share the draft with T3** on (and Accessibility),
+the island reads and writes T3's message field while T3 shows the same chat, so the two are one draft. ⌘O hands
+the island's draft over: the text goes in through T3's `t3code://` link, and clips are pasted in through T3's
 **Edit › Paste** (this needs Accessibility).
+
+A picture or file in T3's field shows in the island as a chip at its place, never as its name and size in the
+text. The island cannot read the picture itself (it lives in T3's window), so:
+
+- The island writes nothing into T3's field while it holds an attachment: a write would replace the field and
+  take the attachment out. A change in the island then makes the island's draft its own.
+- ⏎ on such a draft presses T3's own send button, so T3 sends the text with its pictures and empties its
+  field. This works only while the island's draft is T3's draft as it is, without the island's own
+  selections. Else nothing is sent: send from T3, or remove the picture's chip in the island to send the text.
+- T3's button sends as a click on it does, so ⌘⏎ does not change steer or queue for this message.
 
 ## Troubleshooting
 

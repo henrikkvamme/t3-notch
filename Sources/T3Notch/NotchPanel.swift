@@ -204,7 +204,8 @@ final class PanelController {
     /// The chat the island's message and selections are for.
     private var draftOwner: String?
 
-    private var liveDraft: ChatDraft { ChatDraft(text: ui.draft, clips: ui.clips) }
+    /// T3's own attachments are not kept: they are T3's, and the next read brings them back.
+    private var liveDraft: ChatDraft { ChatDraft(text: ui.draft, clips: ui.clips.filter { $0.t3 == nil }) }
 
     private func startDrafts() {
         draftOwner = store.focusedThreadId
@@ -240,6 +241,7 @@ final class PanelController {
         }
         draftOwner = key
         syncedDraft = nil
+        t3Held = []
         ui.clipDepth = 0
         ui.anchorReply() // a new chat starts at the top of its reply
         show(next)
@@ -750,6 +752,13 @@ final class PanelController {
     /// chat box and the clips are pasted in as attachments. The island is cleared, since the
     /// draft now lives in T3.
     func openInT3() {
+        // T3's field holds attachments of this draft: T3 has the draft, and a hand-over would
+        // write its text over them.
+        if ui.clips.contains(where: { $0.t3 != nil }) || (syncedDraft != nil && !t3Held.isEmpty) {
+            hide(returnFocus: false)
+            store.openTargetInT3(prompt: nil)
+            return
+        }
         let text = ui.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let clips = ui.clips
         hide(returnFocus: false)
@@ -817,6 +826,10 @@ final class PanelController {
     /// The text of T3's message field when the island and T3 last agreed; nil while they do
     /// not share a draft (T3 shows another chat, or both had their own text).
     private var syncedDraft: String?
+    /// The attachments in T3's field when the island and T3 last agreed. While there are some,
+    /// the island writes nothing into T3's field: a write replaces all of it and would take
+    /// them out. Then T3 also sends the message (see `sendThroughT3`).
+    private var t3Held: [T3Attachment] = []
     private let draftLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.t3notch.app", category: "draft")
 
     /// T3's message field for the island's chat: only while T3's window shows that chat.
@@ -851,7 +864,18 @@ final class PanelController {
     private func stopDraftSync() {
         draftSyncTimer?.invalidate()
         draftSyncTimer = nil
-        guard let target = composerTarget, syncedDraft != nil, ui.clips.isEmpty, ui.sending == 0 else { syncedDraft = nil; return }
+        guard let target = composerTarget, syncedDraft != nil, ui.sending == 0 else { syncedDraft = nil; return }
+        if !t3Held.isEmpty {
+            // T3 has this draft with its attachments: the island lets go of a copy that is T3's
+            // draft as it is, and writes nothing.
+            if let synced = syncedDraft, Self.sameDraft(ui.draft, synced), ui.clips.allSatisfy({ $0.t3 != nil }) {
+                ui.draft = ""
+                ui.clips = []
+            }
+            syncedDraft = nil
+            return
+        }
+        guard ui.clips.isEmpty else { syncedDraft = nil; return }
         let mine = ui.draft, synced = syncedDraft
         syncedDraft = nil
         guard !mine.isEmpty else { return }
@@ -870,7 +894,8 @@ final class PanelController {
 
     /// The message leaves from the island, so T3's field must not keep a copy of it.
     private func draftSent() {
-        if syncedDraft != nil, let target = composerTarget {
+        // Not while T3's field holds attachments: the write would take them out unsent.
+        if syncedDraft != nil, t3Held.isEmpty, let target = composerTarget {
             composer.write("", pid: target.pid, chatTitle: target.title)
         }
         syncedDraft = nil
@@ -886,17 +911,20 @@ final class PanelController {
         draftSyncBusy = true
         // You typed in the island: T3's field takes it.
         if let synced = syncedDraft, !Self.sameDraft(mine, synced) {
+            // T3's field holds attachments, and a write would take them out: the drafts go apart.
+            if !t3Held.isEmpty { syncedDraft = nil; draftSyncBusy = false; return }
             // T3 did not keep this text as written: the same write again would not help.
             if let refused = refusedDraft, refused == mine { draftSyncBusy = false; return }
             refusedDraft = nil
             // Look first: text typed in T3 since the last round must not be written over.
             composer.read(pid: target.pid, chatTitle: target.title) { [weak self] theirs in
                 guard let self else { return }
-                guard let theirs, self.composerTarget?.chat == target.chat, self.ui.draft == mine,
-                      Self.sameDraft(theirs, synced) || Self.sameDraft(theirs, mine) else {
-                    // The chat changed, you typed on, or both sides changed: they stay apart.
+                guard let theirs, self.composerTarget?.chat == target.chat, self.ui.draft == mine, theirs.held.isEmpty,
+                      Self.sameDraft(theirs.text, synced) || Self.sameDraft(theirs.text, mine) else {
+                    // The chat changed, you typed on, both sides changed, or T3's field now holds
+                    // an attachment: they stay apart.
                     self.draftSyncBusy = false
-                    if self.composerTarget?.chat != target.chat || theirs.map({ !Self.sameDraft($0, synced) }) ?? true {
+                    if self.composerTarget?.chat != target.chat || theirs.map({ !$0.held.isEmpty || !Self.sameDraft($0.text, synced) }) ?? true {
                         self.syncedDraft = nil
                     }
                     return
@@ -915,34 +943,84 @@ final class PanelController {
             }
             return
         }
-        composer.read(pid: target.pid, chatTitle: target.title) { [weak self] text in
+        composer.read(pid: target.pid, chatTitle: target.title) { [weak self] draft in
             guard let self else { return }
             self.draftSyncBusy = false
             // No field, T3 moved to another chat, or you typed while T3 answered.
-            guard let text, self.composerTarget?.chat == target.chat, self.ui.draft == mine else {
-                if text == nil { self.syncedDraft = nil }
+            guard let draft, self.composerTarget?.chat == target.chat, self.ui.draft == mine else {
+                if draft == nil { self.syncedDraft = nil }
                 return
             }
+            let text = draft.text
             if let synced = self.syncedDraft {
-                guard !Self.sameDraft(text, synced) else { return }
-                if self.panel.isKeyWindow, !mine.isEmpty {
+                guard !Self.sameDraft(text, synced) || draft.held != self.t3Held else { return }
+                if self.panel.isKeyWindow, !mine.isEmpty, self.t3Held.isEmpty, draft.held.isEmpty {
                     // The island has the keyboard, so you did not type in T3: its editor
                     // changed the text by itself (it can bring back text that a write took
                     // out). What you see in the island stays. The next round writes it again.
                     self.syncedDraft = text
                 } else {
-                    // You typed in T3: the island takes it.
-                    self.ui.draft = text
-                    self.syncedDraft = text
+                    // You typed in T3, or T3 sent its draft: the island takes it.
+                    self.adopt(draft)
                 }
             } else if mine.isEmpty || Self.sameDraft(text, mine) {
                 // The island had nothing of its own: T3's draft is the draft.
-                if !Self.sameDraft(text, mine) { self.ui.draft = text }
-                self.syncedDraft = text
-            } else if text.isEmpty {
-                self.syncedDraft = "" // T3 had nothing: the next round gives it the island's text
+                self.adopt(draft)
+            } else if text.isEmpty, draft.held.isEmpty {
+                // T3 had nothing: the next round gives it the island's text. Chips of T3's
+                // attachments go: T3 sent them or took them out.
+                if self.ui.clips.contains(where: { $0.t3 != nil }) { self.ui.clips.removeAll { $0.t3 != nil } }
+                self.t3Held = []
+                self.syncedDraft = ""
             }
             // Both had their own text: they stay apart, so nothing is lost.
+        }
+    }
+
+    /// The island takes T3's draft: its text, and a chip for each of T3's attachments at its
+    /// place, never their names and sizes as words.
+    private func adopt(_ draft: T3Draft) {
+        let old = ui.clips.filter { $0.t3 != nil }
+        let new = draft.attachments.enumerated().map { i, item in
+            // The same attachment at the same place keeps its chip, so the field does not redraw.
+            old.indices.contains(i) && old[i].t3 == item.attachment && old[i].offset == item.offset
+                ? old[i] : Clip.fromT3(item.attachment, at: item.offset)
+        }
+        if !Self.sameDraft(draft.text, ui.draft) { ui.draft = draft.text }
+        if new.map(\.id) != old.map(\.id) {
+            withAnimation(Motion.snappy) { ui.clips = new + ui.clips.filter { $0.t3 == nil } }
+        }
+        syncedDraft = draft.text
+        t3Held = draft.held
+    }
+
+    /// The message holds T3's own attachments, whose data the island cannot read. So T3 sends
+    /// it: the island presses T3's send button, as a click would, and T3's field empties. Only
+    /// while the island's copy is T3's draft as it is: else nothing goes and T3 keeps all.
+    private func sendThroughT3() {
+        guard ui.sending == 0 else { return }
+        guard let target = composerTarget, let synced = syncedDraft, Self.sameDraft(ui.draft, synced),
+              ui.clips.allSatisfy({ $0.t3 != nil }), ui.clips.compactMap(\.t3) == t3Held else {
+            store.lastSendError = "This message has a picture from T3. Send it from T3, or remove the picture here to send the text."
+            return
+        }
+        store.lastSendError = nil
+        ui.sending += 1
+        composer.submit(pid: target.pid, chatTitle: target.title) { [weak self] pressed in
+            guard let self else { return }
+            guard pressed else {
+                self.ui.sending -= 1
+                self.store.lastSendError = "T3 did not take the message. Send it from T3."
+                return
+            }
+            // T3 empties its field when the message goes, and the next rounds bring that here.
+            Task { @MainActor [weak self] in
+                for _ in 0..<16 {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard let self, !self.t3Held.isEmpty else { break }
+                }
+                self?.ui.sending -= 1
+            }
         }
     }
 
@@ -1241,6 +1319,8 @@ final class PanelController {
         let clips = ui.clips
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !clips.isEmpty else { return }
         if ui.reveal > 0 { ui.returnToReply() } // what you send shows under the newest
+        // T3's own attachments go only with T3's own send: never the text without them.
+        if clips.contains(where: { $0.t3 != nil }) { sendThroughT3(); return }
         // Keep the draft when the selections cannot go in one message.
         guard Store.clipPlan(clips) != nil else {
             store.lastSendError = "Too many or too large selections for one message. Remove some and send again."
